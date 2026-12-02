@@ -2,22 +2,39 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import {
+  ALL_DCA_ASSETS,
   ASSET_MAP,
+  DEFAULT_ACTIVE_DCA_SYMBOLS,
   DEFAULT_SYSTEM_STATE,
   isVaultAsset,
   type AdvisorLimitOrder,
   type AdvisorSymbol,
   type AdvisorTransaction,
+  type AiBriefingRow,
+  type AlertNotificationLogRow,
   type MarketCache,
+  type ProtocolAlertRow,
+  type SanitizedHeadlineItem,
   type SystemState,
 } from '@/lib/advisorAssets';
-import { isMarketCacheStale, syncLiveMarketData } from '@/lib/advisorMarketSync';
+import {
+  invokeGenerateAiBriefing,
+  isMarketCacheStale,
+  needsAutoRefreshOnOpen,
+  syncLiveMarketData,
+  syncSecuritySentinel,
+  triggerTelegramAlert,
+} from '@/lib/advisorMarketSync';
+import type { ParsedImportRow } from '@/lib/portfolioImport';
 import { evaluateBtcCycle } from '@/lib/cycleEngine';
 import { computeDynamicScores } from '@/lib/scoringEngine';
 import { buildWeeklyExecutionPlan } from '@/lib/executionEngine';
-import { derivePortfolioAndRotations } from '@/lib/rotationEngine';
+import { buildBenchmarkTimeSeries, derivePortfolioAndRotations } from '@/lib/rotationEngine';
 import { evaluateCapitulationAndStressTest } from '@/lib/capitulationEngine';
 import { evaluateVaultEngine } from '@/lib/vaultEngine';
+import { evaluateDefiSaverLeverage } from '@/lib/leverageEngine';
+import { summarizeSentinelAlerts } from '@/lib/sentinelEngine';
+import { checkDailyBriefingQuota } from '@/lib/briefingSanitizer';
 
 const STORAGE_PREFIX = 'btc_cycle_advisor_v1';
 
@@ -50,18 +67,27 @@ function makeUuid(): string {
   return `tx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-// Dynamic Supabase query helper for the new advisor tables (typed via migration SQL)
+// Dynamic Supabase query helper for the advisor tables
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
+
+export interface BriefingUnconfiguredPreview {
+  macroShieldActive: boolean;
+  macroShieldReasons: string[];
+  macroShieldGuidanceSk: string;
+  sanitizedHeadlines: SanitizedHeadlineItem[];
+  newsSourceStatus: 'OK' | 'UNAVAILABLE';
+}
 
 export function useAdvisorState() {
   const { user } = useAuth();
   const uid = user?.id ?? 'anonymous';
   const isSupabaseAuthed = Boolean(user?.id && !user.id.startsWith('safe-'));
 
-  const [systemState, setSystemState] = useState<SystemState>(() =>
-    readLocal<SystemState>(storageKey(uid, 'system_state'), DEFAULT_SYSTEM_STATE),
-  );
+  const [systemState, setSystemState] = useState<SystemState>(() => ({
+    ...DEFAULT_SYSTEM_STATE,
+    ...readLocal<Partial<SystemState>>(storageKey(uid, 'system_state'), DEFAULT_SYSTEM_STATE),
+  }));
   const [transactions, setTransactions] = useState<AdvisorTransaction[]>(() =>
     readLocal<AdvisorTransaction[]>(storageKey(uid, 'transactions'), []),
   );
@@ -71,14 +97,31 @@ export function useAdvisorState() {
   const [marketCache, setMarketCache] = useState<MarketCache | null>(() =>
     readLocal<MarketCache | null>(storageKey(uid, 'market_cache'), null),
   );
+  const [protocolAlerts, setProtocolAlerts] = useState<ProtocolAlertRow[]>(() =>
+    readLocal<ProtocolAlertRow[]>(storageKey(uid, 'protocol_alerts'), []),
+  );
+  const [aiBriefings, setAiBriefings] = useState<AiBriefingRow[]>(() =>
+    readLocal<AiBriefingRow[]>(storageKey(uid, 'ai_briefings'), []),
+  );
+  const [telegramLogs, setTelegramLogs] = useState<AlertNotificationLogRow[]>(() =>
+    readLocal<AlertNotificationLogRow[]>(storageKey(uid, 'telegram_logs'), []),
+  );
   const [weeklyBudgetUsd, setWeeklyBudgetUsd] = useState<number>(() =>
     readLocal<number>(storageKey(uid, 'weekly_budget_usd'), 200),
   );
 
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [syncingMarket, setSyncingMarket] = useState(false);
+  const [syncingSentinel, setSyncingSentinel] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [cloudMode, setCloudMode] = useState<'SUPABASE' | 'LOCAL_CACHE'>('LOCAL_CACHE');
+
+  const [generatingBriefing, setGeneratingBriefing] = useState(false);
+  const [briefingError, setBriefingError] = useState<string | null>(null);
+  const [briefingUnconfigured, setBriefingUnconfigured] = useState<BriefingUnconfiguredPreview | null>(null);
+
+  const [testingTelegram, setTestingTelegram] = useState(false);
+  const [telegramStatusMsg, setTelegramStatusMsg] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -88,7 +131,16 @@ export function useAdvisorState() {
     };
   }, []);
 
-  // Persist weekly budget locally
+  const activeDcaSymbols = useMemo<AdvisorSymbol[]>(() => {
+    const raw = systemState.active_dca_symbols;
+    if (!Array.isArray(raw) || raw.length === 0) return [...DEFAULT_ACTIVE_DCA_SYMBOLS];
+    const set = new Set<AdvisorSymbol>(['BTC']);
+    for (const s of raw) {
+      if (ALL_DCA_ASSETS.some((a) => a.symbol === s)) set.add(s);
+    }
+    return Array.from(set);
+  }, [systemState.active_dca_symbols]);
+
   const updateWeeklyBudgetUsd = useCallback(
     (val: number) => {
       const clean = Math.max(0, Number.isFinite(val) ? val : 0);
@@ -104,9 +156,10 @@ export function useAdvisorState() {
       writeLocal(storageKey(uid, 'system_state'), next);
       if (isSupabaseAuthed) {
         try {
-          await db.from('system_state').upsert({ user_id: uid, ...next }, { onConflict: 'user_id' });
+          const { active_dca_symbols: _a, ...dbPayload } = next;
+          await db.from('system_state').upsert({ user_id: uid, ...dbPayload }, { onConflict: 'user_id' });
         } catch {
-          // Non-fatal if migration not yet applied
+          // Non-fatal
         }
       }
     },
@@ -125,15 +178,43 @@ export function useAdvisorState() {
     [systemState, persistSystemState],
   );
 
+  const runSentinelNow = useCallback(async () => {
+    setSyncingSentinel(true);
+    try {
+      const alerts = await syncSecuritySentinel(protocolAlerts);
+      if (!mountedRef.current) return alerts;
+      if (alerts.length > 0) {
+        setProtocolAlerts(alerts);
+        writeLocal(storageKey(uid, 'protocol_alerts'), alerts);
+      }
+      return alerts;
+    } catch {
+      return protocolAlerts;
+    } finally {
+      if (mountedRef.current) setSyncingSentinel(false);
+    }
+  }, [protocolAlerts, uid]);
+
   const syncMarket = useCallback(
-    async (overrideHoldings?: { mstrBtcHoldings?: number; mstrDilutedShares?: number }) => {
+    async (overrideHoldings?: {
+      mstrBtcHoldings?: number;
+      mstrDilutedShares?: number;
+      activeSymbols?: AdvisorSymbol[];
+      skipSentinel?: boolean;
+    }) => {
       setSyncingMarket(true);
       setSyncError(null);
       try {
-        const fresh = await syncLiveMarketData({
+        const marketPromise = syncLiveMarketData({
           mstrBtcHoldings: overrideHoldings?.mstrBtcHoldings ?? systemState.mstr_btc_holdings,
           mstrDilutedShares: overrideHoldings?.mstrDilutedShares ?? systemState.mstr_diluted_shares,
+          activeSymbols: overrideHoldings?.activeSymbols ?? activeDcaSymbols,
         });
+        const sentinelPromise = overrideHoldings?.skipSentinel
+          ? Promise.resolve(protocolAlerts)
+          : runSentinelNow();
+
+        const [fresh] = await Promise.all([marketPromise, sentinelPromise]);
         if (!mountedRef.current) return fresh;
         setMarketCache(fresh);
         writeLocal(storageKey(uid, 'market_cache'), fresh);
@@ -146,32 +227,38 @@ export function useAdvisorState() {
         if (mountedRef.current) setSyncingMarket(false);
       }
     },
-    [uid, systemState.mstr_btc_holdings, systemState.mstr_diluted_shares],
+    [uid, systemState.mstr_btc_holdings, systemState.mstr_diluted_shares, activeDcaSymbols, protocolAlerts, runSentinelNow],
   );
 
-  // Load initial data from Supabase (if tables exist) + refresh live market data
+  // Initial load from Supabase + live market & sentinel refresh
   useEffect(() => {
     let cancelled = false;
 
     async function bootstrap() {
       setLoadingInitial(true);
       let loadedMarket: MarketCache | null = readLocal<MarketCache | null>(storageKey(uid, 'market_cache'), null);
-      let loadedState: SystemState = readLocal<SystemState>(storageKey(uid, 'system_state'), DEFAULT_SYSTEM_STATE);
+      let loadedState: SystemState = {
+        ...DEFAULT_SYSTEM_STATE,
+        ...readLocal<Partial<SystemState>>(storageKey(uid, 'system_state'), DEFAULT_SYSTEM_STATE),
+      };
 
       if (isSupabaseAuthed) {
         try {
-          const [stateRes, txRes, limRes, mktRes] = await Promise.all([
+          const [stateRes, txRes, limRes, mktRes, sentinelRes, briefingRes, tgRes] = await Promise.all([
             db.from('system_state').select('*').eq('user_id', uid).maybeSingle(),
             db.from('transactions').select('*').eq('user_id', uid).order('created_at', { ascending: false }),
             db.from('limit_orders').select('*').eq('user_id', uid).order('created_at', { ascending: false }),
             db.from('market_cache').select('*').eq('id', 'latest').maybeSingle(),
+            db.from('protocol_alerts').select('*').order('checked_at', { ascending: false }).limit(12),
+            db.from('ai_briefings').select('*').eq('user_id', uid).order('created_at', { ascending: false }).limit(15),
+            db.from('alert_notifications_log').select('*').order('sent_at', { ascending: false }).limit(10),
           ]);
 
           if (!cancelled && !stateRes.error && !txRes.error && !limRes.error) {
             setCloudMode('SUPABASE');
             if (stateRes.data) {
               const { user_id: _u, ...rest } = stateRes.data;
-              loadedState = { ...DEFAULT_SYSTEM_STATE, ...rest };
+              loadedState = { ...loadedState, ...rest };
               setSystemState(loadedState);
               writeLocal(storageKey(uid, 'system_state'), loadedState);
             }
@@ -188,21 +275,33 @@ export function useAdvisorState() {
               setMarketCache(loadedMarket);
               writeLocal(storageKey(uid, 'market_cache'), loadedMarket);
             }
+            if (Array.isArray(sentinelRes?.data) && sentinelRes.data.length > 0) {
+              // Keep latest row per protocol_key
+              const byKey = new Map<string, ProtocolAlertRow>();
+              for (const row of sentinelRes.data as ProtocolAlertRow[]) {
+                if (!byKey.has(row.protocol_key)) byKey.set(row.protocol_key, row);
+              }
+              const latestAlerts = Array.from(byKey.values());
+              setProtocolAlerts(latestAlerts);
+              writeLocal(storageKey(uid, 'protocol_alerts'), latestAlerts);
+            }
+            if (Array.isArray(briefingRes?.data)) {
+              setAiBriefings(briefingRes.data as AiBriefingRow[]);
+              writeLocal(storageKey(uid, 'ai_briefings'), briefingRes.data);
+            }
+            if (Array.isArray(tgRes?.data)) {
+              setTelegramLogs(tgRes.data as AlertNotificationLogRow[]);
+              writeLocal(storageKey(uid, 'telegram_logs'), tgRes.data);
+            }
           }
         } catch {
-          // Graceful local fallback when migration isn't pushed yet
+          // Graceful local fallback
         }
       }
 
       if (!cancelled) setLoadingInitial(false);
 
-      // Always trigger a fresh live market sync if cache is missing or older than 5 minutes
-      const needsFresh =
-        !loadedMarket ||
-        !loadedMarket.btc_price_usd ||
-        Date.now() - new Date(loadedMarket.updated_at).getTime() > 5 * 60 * 1000;
-
-      if (!cancelled && needsFresh) {
+      if (!cancelled && needsAutoRefreshOnOpen(loadedMarket)) {
         await syncMarket({
           mstrBtcHoldings: loadedState.mstr_btc_holdings,
           mstrDilutedShares: loadedState.mstr_diluted_shares,
@@ -219,8 +318,8 @@ export function useAdvisorState() {
 
   // ── Pure deterministic engine chain ─────────────────────────────────────
   const preliminaryPortfolio = useMemo(
-    () => derivePortfolioAndRotations(systemState, transactions, marketCache, null),
-    [systemState, transactions, marketCache],
+    () => derivePortfolioAndRotations(systemState, transactions, marketCache, null, new Date(), activeDcaSymbols),
+    [systemState, transactions, marketCache, activeDcaSymbols],
   );
 
   const cycle = useMemo(
@@ -229,8 +328,8 @@ export function useAdvisorState() {
   );
 
   const portfolio = useMemo(
-    () => derivePortfolioAndRotations(systemState, transactions, marketCache, cycle),
-    [systemState, transactions, marketCache, cycle],
+    () => derivePortfolioAndRotations(systemState, transactions, marketCache, cycle, new Date(), activeDcaSymbols),
+    [systemState, transactions, marketCache, cycle, activeDcaSymbols],
   );
 
   const capitulation = useMemo(
@@ -238,9 +337,40 @@ export function useAdvisorState() {
     [systemState, marketCache],
   );
 
+  const leverage = useMemo(
+    () =>
+      evaluateDefiSaverLeverage({
+        coldStorageBtc: systemState.cold_storage_btc,
+        defiCollateralWbtc: systemState.defi_collateral_wbtc,
+        defiDebtUsdc: systemState.defi_debt_usdc,
+        btcPriceUsd: marketCache?.btc_price_usd ?? 0,
+        sBtc: cycle.sBtc,
+        zoneId: cycle.zone.id,
+        aaveUsdcBorrowApy: marketCache?.aave_usdc_borrow_apy ?? null,
+        anchorPriceUsd: capitulation.anchorPriceUsd,
+      }),
+    [
+      systemState.cold_storage_btc,
+      systemState.defi_collateral_wbtc,
+      systemState.defi_debt_usdc,
+      marketCache?.btc_price_usd,
+      marketCache?.aave_usdc_borrow_apy,
+      cycle.sBtc,
+      cycle.zone.id,
+      capitulation.anchorPriceUsd,
+    ],
+  );
+
   const scoring = useMemo(
-    () => computeDynamicScores(marketCache, cycle, portfolio.dcaSharesPct, portfolio.hasAnyDcaHoldings),
-    [marketCache, cycle, portfolio.dcaSharesPct, portfolio.hasAnyDcaHoldings],
+    () =>
+      computeDynamicScores(
+        marketCache,
+        cycle,
+        portfolio.dcaSharesPct,
+        portfolio.hasAnyDcaHoldings,
+        activeDcaSymbols,
+      ),
+    [marketCache, cycle, portfolio.dcaSharesPct, portfolio.hasAnyDcaHoldings, activeDcaSymbols],
   );
 
   const execution = useMemo(
@@ -253,9 +383,34 @@ export function useAdvisorState() {
     [systemState, marketCache, cycle, capitulation, portfolio.vaultQuantities],
   );
 
+  const sentinelSummary = useMemo(() => summarizeSentinelAlerts(protocolAlerts), [protocolAlerts]);
+
+  const benchmarkTimeSeries = useMemo(() => {
+    const prices: Partial<Record<AdvisorSymbol, number>> = {};
+    if (marketCache?.btc_price_usd) prices.BTC = marketCache.btc_price_usd;
+    const assetsMap = marketCache?.payload?.assets;
+    if (assetsMap) {
+      for (const [sym, m] of Object.entries(assetsMap)) {
+        if (m?.price_usd && m.price_usd > 0) prices[sym as AdvisorSymbol] = m.price_usd;
+      }
+    }
+    return buildBenchmarkTimeSeries(transactions, prices, systemState);
+  }, [transactions, marketCache, systemState]);
+
+  const expiredOpenLimitsCount = useMemo(() => {
+    const nowMs = Date.now();
+    return limitOrders.filter((l) => l.status === 'OPEN' && new Date(l.expires_at).getTime() <= nowMs).length;
+  }, [limitOrders]);
+
+  const briefingQuota = useMemo(
+    () => checkDailyBriefingQuota(aiBriefings.map((b) => b.created_at), new Date().toISOString(), 5),
+    [aiBriefings],
+  );
+
+  const latestBriefing = aiBriefings[0] ?? null;
+
   const isStale = useMemo(() => isMarketCacheStale(marketCache), [marketCache]);
 
-  // Persist hysteresis / phase state patches deterministically when BTC market data updates
   const lastPatchSigRef = useRef<string>('');
   useEffect(() => {
     if (!marketCache?.btc_price_usd || !cycle.statePatch) return;
@@ -265,7 +420,7 @@ export function useAdvisorState() {
     void updateSystemState(cycle.statePatch);
   }, [cycle.statePatch, marketCache?.btc_price_usd, updateSystemState]);
 
-  // ── Helper to insert transaction ────────────────────────────────────────
+  // ── Transaction CRUD ────────────────────────────────────────────────────
   const appendTransactions = useCallback(
     async (newTxs: AdvisorTransaction[]) => {
       const updated = [...newTxs, ...transactions];
@@ -280,6 +435,62 @@ export function useAdvisorState() {
       }
     },
     [transactions, uid, isSupabaseAuthed],
+  );
+
+  const updateTransaction = useCallback(
+    async (
+      txId: string,
+      patch: { created_at: string; quantity: number; price_usd: number; total_usd: number; note: string | null },
+    ) => {
+      const existing = transactions.find((t) => t.id === txId);
+      if (!existing) return;
+
+      const safeBtc = existing.btc_price_at_tx > 0 ? existing.btc_price_at_tx : (marketCache?.btc_price_usd ?? 1);
+      const nextPriceInBtc = existing.asset_symbol === 'BTC' ? 1 : patch.price_usd / safeBtc;
+      const shouldKeepBench =
+        (existing.tx_type === 'BUY_DCA' || existing.tx_type === 'BUY_LIMIT') &&
+        !isVaultAsset(existing.asset_symbol);
+      const nextBenchmarkBtc = shouldKeepBench
+        ? patch.total_usd / safeBtc
+        : existing.tx_type === 'AAVE_REPAY' && existing.benchmark_btc_qty > 0
+          ? patch.total_usd / safeBtc
+          : 0;
+
+      const updatedTx: AdvisorTransaction = {
+        ...existing,
+        created_at: patch.created_at,
+        quantity: Number(patch.quantity.toFixed(8)),
+        price_usd: Number(patch.price_usd.toFixed(6)),
+        total_usd: Number(patch.total_usd.toFixed(2)),
+        price_in_btc: Number(nextPriceInBtc.toFixed(8)),
+        benchmark_btc_qty: Number(nextBenchmarkBtc.toFixed(8)),
+        note: patch.note,
+      };
+
+      const nextList = transactions.map((t) => (t.id === txId ? updatedTx : t));
+      setTransactions(nextList);
+      writeLocal(storageKey(uid, 'transactions'), nextList);
+      if (isSupabaseAuthed) {
+        try {
+          await db
+            .from('transactions')
+            .update({
+              created_at: updatedTx.created_at,
+              quantity: updatedTx.quantity,
+              price_usd: updatedTx.price_usd,
+              total_usd: updatedTx.total_usd,
+              price_in_btc: updatedTx.price_in_btc,
+              benchmark_btc_qty: updatedTx.benchmark_btc_qty,
+              note: updatedTx.note,
+            })
+            .eq('id', txId)
+            .eq('user_id', uid);
+        } catch {
+          // non-fatal
+        }
+      }
+    },
+    [transactions, marketCache?.btc_price_usd, uid, isSupabaseAuthed],
   );
 
   const deleteTransaction = useCallback(
@@ -316,6 +527,8 @@ export function useAdvisorState() {
       priceUsd: number;
       totalUsd: number;
       deductFromReserveUsd?: number;
+      coldAllocationUsd?: number;
+      aaveAllocationUsd?: number;
       note?: string;
     }) => {
       const btcPrice = marketCache?.btc_price_usd ?? params.priceUsd;
@@ -340,19 +553,328 @@ export function useAdvisorState() {
 
       const patch: Partial<SystemState> = {};
       if (params.symbol === 'BTC') {
-        const nextWbtc = Number((systemState.defi_collateral_wbtc + params.quantity).toFixed(8));
+        const hasSplit =
+          typeof params.coldAllocationUsd === 'number' && typeof params.aaveAllocationUsd === 'number';
+        const coldUsd = hasSplit ? Math.max(0, params.coldAllocationUsd!) : 0;
+        const aaveUsd = hasSplit ? Math.max(0, params.aaveAllocationUsd!) : params.totalUsd;
+        const addedAaveWbtc = safeBtc > 0 ? aaveUsd / safeBtc : params.quantity;
+        const nextWbtc = Number((systemState.defi_collateral_wbtc + addedAaveWbtc).toFixed(8));
         patch.defi_collateral_wbtc = nextWbtc;
-        if (systemState.defi_initial_collateral_wbtc <= 0) {
+        if (systemState.defi_initial_collateral_wbtc <= 0 && nextWbtc > 0) {
           patch.defi_initial_collateral_wbtc = nextWbtc;
+        }
+        if (coldUsd > 0) {
+          patch.pending_cold_storage_usd = Number(
+            ((systemState.pending_cold_storage_usd ?? 0) + coldUsd).toFixed(2),
+          );
+          // Also accumulate BTC quantity in ARB staging until batch $1,000 hits hardware wallet
+          const coldStagingBtc = safeBtc > 0 ? coldUsd / safeBtc : 0;
+          patch.defi_collateral_wbtc = Number((nextWbtc + coldStagingBtc).toFixed(8));
         }
       }
       if (params.deductFromReserveUsd && params.deductFromReserveUsd > 0) {
-        patch.cash_reserve_usd = Number(Math.max(0, systemState.cash_reserve_usd - params.deductFromReserveUsd).toFixed(2));
+        patch.cash_reserve_usd = Number(
+          Math.max(0, systemState.cash_reserve_usd - params.deductFromReserveUsd).toFixed(2),
+        );
       }
       if (Object.keys(patch).length > 0) await updateSystemState(patch);
     },
     [marketCache?.btc_price_usd, appendTransactions, systemState, updateSystemState],
   );
+
+  // Prompt 4.9.3: Manual portfolio holding entry with exact average buy price
+  const recordManualHoldingEntry = useCallback(
+    async (params: {
+      symbol: AdvisorSymbol;
+      quantity: number;
+      avgBuyPriceUsd: number;
+      executedAtIso: string;
+      btcPriceAtTx: number;
+      includeInBenchmark: boolean;
+      note?: string;
+    }) => {
+      if (params.quantity <= 0 || params.avgBuyPriceUsd <= 0) return;
+      const totalUsd = Number((params.quantity * params.avgBuyPriceUsd).toFixed(2));
+      const safeBtc = params.btcPriceAtTx > 0 ? params.btcPriceAtTx : (marketCache?.btc_price_usd ?? params.avgBuyPriceUsd);
+      const priceInBtc = params.symbol === 'BTC' ? 1 : safeBtc > 0 ? params.avgBuyPriceUsd / safeBtc : 0;
+      const benchmarkBtcQty =
+        params.includeInBenchmark && !isVaultAsset(params.symbol) && safeBtc > 0
+          ? totalUsd / safeBtc
+          : 0;
+
+      const tx: AdvisorTransaction = {
+        id: makeUuid(),
+        created_at: params.executedAtIso,
+        tx_type: 'BUY_DCA',
+        asset_symbol: params.symbol,
+        quantity: Number(params.quantity.toFixed(8)),
+        price_usd: Number(params.avgBuyPriceUsd.toFixed(6)),
+        total_usd: totalUsd,
+        btc_price_at_tx: Number(safeBtc.toFixed(2)),
+        price_in_btc: Number(priceInBtc.toFixed(8)),
+        benchmark_btc_qty: Number(benchmarkBtcQty.toFixed(8)),
+        note: params.note?.trim() || `Manuálny zápis (${params.symbol})`,
+      };
+      await appendTransactions([tx]);
+
+      if (params.symbol === 'BTC') {
+        await updateSystemState({
+          cold_storage_btc: Number((systemState.cold_storage_btc + params.quantity).toFixed(8)),
+        });
+      }
+    },
+    [marketCache?.btc_price_usd, appendTransactions, systemState.cold_storage_btc, updateSystemState],
+  );
+
+  // Prompt 4.9.3: Batch CSV / JSON portfolio import
+  const importPortfolioTransactions = useCallback(
+    async (params: { rows: ParsedImportRow[]; includeInBenchmark: boolean }) => {
+      if (params.rows.length === 0) return 0;
+      const liveBtc = marketCache?.btc_price_usd ?? 0;
+      let addedBtcQty = 0;
+
+      const newTxs: AdvisorTransaction[] = params.rows.map((row) => {
+        const safeBtc = row.btc_price_at_tx > 0 ? row.btc_price_at_tx : liveBtc > 0 ? liveBtc : row.price_usd;
+        const priceInBtc = row.symbol === 'BTC' ? 1 : safeBtc > 0 ? row.price_usd / safeBtc : 0;
+        const benchmarkBtcQty =
+          params.includeInBenchmark &&
+          !isVaultAsset(row.symbol) &&
+          (row.tx_type === 'BUY_DCA' || row.tx_type === 'BUY_LIMIT') &&
+          safeBtc > 0
+            ? row.total_usd / safeBtc
+            : 0;
+
+        if (row.symbol === 'BTC' && (row.tx_type === 'BUY_DCA' || row.tx_type === 'BUY_LIMIT')) {
+          addedBtcQty += row.quantity;
+        }
+
+        return {
+          id: makeUuid(),
+          created_at: row.executed_at,
+          tx_type: row.tx_type,
+          asset_symbol: row.symbol,
+          quantity: Number(row.quantity.toFixed(8)),
+          price_usd: Number(row.price_usd.toFixed(6)),
+          total_usd: Number(row.total_usd.toFixed(2)),
+          btc_price_at_tx: Number(safeBtc.toFixed(2)),
+          price_in_btc: Number(priceInBtc.toFixed(8)),
+          benchmark_btc_qty: Number(benchmarkBtcQty.toFixed(8)),
+          note: row.note || `Import (${row.symbol})`,
+        };
+      });
+
+      await appendTransactions(newTxs);
+      if (addedBtcQty > 0) {
+        await updateSystemState({
+          cold_storage_btc: Number((systemState.cold_storage_btc + addedBtcQty).toFixed(8)),
+        });
+      }
+      return newTxs.length;
+    },
+    [marketCache?.btc_price_usd, appendTransactions, systemState.cold_storage_btc, updateSystemState],
+  );
+
+  // Phase 4.5: Aave Boost / Repay & Staking Yield
+  const recordAaveBoost = useCallback(
+    async (params: { borrowUsdc: number; addedWbtc: number; note?: string }) => {
+      if (params.borrowUsdc <= 0) return;
+      const btcPrice = marketCache?.btc_price_usd ?? 1;
+      const wbtcQty = params.addedWbtc > 0 ? params.addedWbtc : params.borrowUsdc / btcPrice;
+      const tx: AdvisorTransaction = {
+        id: makeUuid(),
+        created_at: new Date().toISOString(),
+        tx_type: 'AAVE_BOOST',
+        asset_symbol: 'BTC',
+        quantity: Number(wbtcQty.toFixed(8)),
+        price_usd: Number(btcPrice.toFixed(2)),
+        total_usd: Number(params.borrowUsdc.toFixed(2)),
+        btc_price_at_tx: Number(btcPrice.toFixed(2)),
+        price_in_btc: 1,
+        benchmark_btc_qty: 0, // Leverage boost NEVER inflates 100% BTC Benchmark
+        note: params.note || `Aave V3 Boost +$${params.borrowUsdc.toFixed(0)} USDC → +${wbtcQty.toFixed(6)} WBTC`,
+      };
+      await appendTransactions([tx]);
+      await updateSystemState({
+        defi_collateral_wbtc: Number((systemState.defi_collateral_wbtc + wbtcQty).toFixed(8)),
+        defi_debt_usdc: Number((systemState.defi_debt_usdc + params.borrowUsdc).toFixed(2)),
+      });
+    },
+    [marketCache?.btc_price_usd, appendTransactions, systemState, updateSystemState],
+  );
+
+  const recordAaveRepay = useCallback(
+    async (params: {
+      repayUsdc: number;
+      fromExternalCash: boolean;
+      collateralWbtcSold?: number;
+      note?: string;
+    }) => {
+      if (params.repayUsdc <= 0) return;
+      const btcPrice = marketCache?.btc_price_usd ?? 1;
+      const wbtcUsed = params.fromExternalCash
+        ? 0
+        : params.collateralWbtcSold && params.collateralWbtcSold > 0
+          ? params.collateralWbtcSold
+          : params.repayUsdc / btcPrice;
+
+      const tx: AdvisorTransaction = {
+        id: makeUuid(),
+        created_at: new Date().toISOString(),
+        tx_type: 'AAVE_REPAY',
+        asset_symbol: 'BTC',
+        quantity: Number(wbtcUsed.toFixed(8)),
+        price_usd: Number(btcPrice.toFixed(2)),
+        total_usd: Number(params.repayUsdc.toFixed(2)),
+        btc_price_at_tx: Number(btcPrice.toFixed(2)),
+        price_in_btc: 1,
+        benchmark_btc_qty: params.fromExternalCash ? Number((params.repayUsdc / btcPrice).toFixed(8)) : 0,
+        note:
+          params.note ||
+          (params.fromExternalCash
+            ? `Aave V3 Repay $${params.repayUsdc.toFixed(0)} USDC z novej hotovosti`
+            : `Aave V3 Repay $${params.repayUsdc.toFixed(0)} USDC z WBTC kolaterálu`),
+      };
+      await appendTransactions([tx]);
+      await updateSystemState({
+        defi_debt_usdc: Number(Math.max(0, systemState.defi_debt_usdc - params.repayUsdc).toFixed(2)),
+        defi_collateral_wbtc: Number(Math.max(0, systemState.defi_collateral_wbtc - wbtcUsed).toFixed(8)),
+      });
+    },
+    [marketCache?.btc_price_usd, appendTransactions, systemState, updateSystemState],
+  );
+
+  const recordStakingYield = useCallback(
+    async (params: { symbol: AdvisorSymbol; quantity: number; note?: string }) => {
+      if (params.quantity <= 0) return;
+      const btcPrice = marketCache?.btc_price_usd ?? 1;
+      const spotUsd = marketCache?.payload?.assets?.[params.symbol]?.price_usd ?? 0;
+      const totalUsd = spotUsd > 0 ? params.quantity * spotUsd : 0;
+      const tx: AdvisorTransaction = {
+        id: makeUuid(),
+        created_at: new Date().toISOString(),
+        tx_type: 'STAKING_YIELD',
+        asset_symbol: params.symbol,
+        quantity: Number(params.quantity.toFixed(6)),
+        price_usd: Number(spotUsd.toFixed(4)),
+        total_usd: Number(totalUsd.toFixed(2)),
+        btc_price_at_tx: Number(btcPrice.toFixed(2)),
+        price_in_btc: Number((btcPrice > 0 ? spotUsd / btcPrice : 0).toFixed(8)),
+        benchmark_btc_qty: 0, // Passive yield boosts Alpha without adding fiat cost basis
+        note: params.note || `Staking výnos (${params.symbol})`,
+      };
+      await appendTransactions([tx]);
+    },
+    [marketCache, appendTransactions],
+  );
+
+  const toggleActiveDcaSymbol = useCallback(
+    async (symbol: AdvisorSymbol) => {
+      if (symbol === 'BTC') return; // Core BTC permanently locked ON
+      const current = new Set<AdvisorSymbol>(activeDcaSymbols);
+      const nextActive = !current.has(symbol);
+      if (nextActive) current.add(symbol);
+      else current.delete(symbol);
+      const nextList = Array.from(current);
+      await updateSystemState({ active_dca_symbols: nextList });
+      if (isSupabaseAuthed) {
+        try {
+          await db.from('assets').update({ is_active: nextActive }).eq('symbol', symbol);
+        } catch {
+          // non-fatal
+        }
+      }
+      if (nextActive) {
+        // Fetch live prices for newly activated optional asset
+        await syncMarket({ activeSymbols: nextList, skipSentinel: true });
+      }
+    },
+    [activeDcaSymbols, updateSystemState, isSupabaseAuthed, syncMarket],
+  );
+
+  const testTelegramNow = useCallback(async () => {
+    setTestingTelegram(true);
+    setTelegramStatusMsg(null);
+    try {
+      const res = await triggerTelegramAlert('TEST');
+      const msg = res.message_sk || (res.configured ? 'Test odoslaný.' : 'Telegram nie je nakonfigurovaný.');
+      setTelegramStatusMsg(msg);
+      return res;
+    } finally {
+      if (mountedRef.current) setTestingTelegram(false);
+    }
+  }, []);
+
+  const generateBriefingNow = useCallback(async () => {
+    if (!briefingQuota.allowed) {
+      setBriefingError('Denný limit 5 AI brífingov bol vyčerpaný — skús znova po uvoľnení 24h okna.');
+      return null;
+    }
+    setGeneratingBriefing(true);
+    setBriefingError(null);
+    try {
+      const res = await invokeGenerateAiBriefing({
+        activeSymbols: activeDcaSymbols,
+        deterministicSnapshot: {
+          s_btc: cycle.sBtc,
+          cycle_phase: cycle.phase,
+          zone: cycle.zone.id,
+          no_sell_lock: cycle.noSellLock,
+          aave_usdc_borrow_apy: marketCache?.aave_usdc_borrow_apy ?? null,
+          target_leverage: leverage.targetLeverage,
+          current_leverage: leverage.currentLeverage,
+          sentinel_status: sentinelSummary.overallSeverity,
+          expired_open_limits: expiredOpenLimitsCount,
+          top_orders: execution.orders.map((o) => ({
+            symbol: o.executionSymbol,
+            total_usd: o.totalUsd,
+            market_usd: o.marketUsd,
+            limit_usd: o.limitUsd,
+          })),
+        },
+      });
+
+      if (!mountedRef.current) return null;
+
+      if (res.error) {
+        setBriefingError(res.error);
+        return res;
+      }
+
+      if (!res.configured) {
+        setBriefingUnconfigured({
+          macroShieldActive: Boolean(res.macro_shield_active),
+          macroShieldReasons: res.macro_shield_reasons ?? [],
+          macroShieldGuidanceSk:
+            res.macro_shield_guidance_sk ??
+            'Deterministický Makro Shield a sanitizované správy sú aktívne.',
+          sanitizedHeadlines: res.sanitized_headlines ?? [],
+          newsSourceStatus: res.news_source_status ?? 'OK',
+        });
+        return res;
+      }
+
+      if (res.briefing) {
+        setBriefingUnconfigured(null);
+        const updated = [res.briefing, ...aiBriefings.filter((b) => b.id !== res.briefing!.id)].slice(0, 15);
+        setAiBriefings(updated);
+        writeLocal(storageKey(uid, 'ai_briefings'), updated);
+      }
+      return res;
+    } finally {
+      if (mountedRef.current) setGeneratingBriefing(false);
+    }
+  }, [
+    briefingQuota.allowed,
+    activeDcaSymbols,
+    cycle,
+    marketCache?.aave_usdc_borrow_apy,
+    leverage,
+    sentinelSummary.overallSeverity,
+    expiredOpenLimitsCount,
+    execution.orders,
+    aiBriefings,
+    uid,
+  ]);
 
   const createLimitOrder = useCallback(
     async (params: { symbol: AdvisorSymbol; targetPriceUsd: number; orderUsd: number }) => {
@@ -402,7 +924,11 @@ export function useAdvisorState() {
       writeLocal(storageKey(uid, 'limit_orders'), updatedOrders);
       if (isSupabaseAuthed) {
         try {
-          await db.from('limit_orders').update({ status: 'FILLED', filled_at: filledAt }).eq('id', orderId).eq('user_id', uid);
+          await db
+            .from('limit_orders')
+            .update({ status: 'FILLED', filled_at: filledAt })
+            .eq('id', orderId)
+            .eq('user_id', uid);
         } catch {
           // non-fatal
         }
@@ -535,12 +1061,13 @@ export function useAdvisorState() {
       await updateSystemState({
         defi_collateral_wbtc: Number(Math.max(0, systemState.defi_collateral_wbtc - move).toFixed(8)),
         cold_storage_btc: Number((systemState.cold_storage_btc + move).toFixed(8)),
+        pending_cold_storage_usd: 0,
       });
     },
     [systemState.defi_collateral_wbtc, systemState.cold_storage_btc, marketCache?.btc_price_usd, appendTransactions, updateSystemState],
   );
 
-  // ── Vault 80/20 1-Click Actions (Prompt 4) ──────────────────────────────
+  // ── Vault 80/20 1-Click Actions ─────────────────────────────────────────
   const recordVaultDripOut = useCallback(
     async (amountUsd: number) => {
       if (cycle.noSellLock || amountUsd <= 0) return;
@@ -716,26 +1243,52 @@ export function useAdvisorState() {
     transactions,
     limitOrders,
     marketCache,
+    protocolAlerts,
+    sentinelSummary,
+    aiBriefings,
+    latestBriefing,
+    briefingQuota,
+    briefingUnconfigured,
+    generatingBriefing,
+    briefingError,
+    telegramLogs,
+    testingTelegram,
+    telegramStatusMsg,
+    activeDcaSymbols,
+    expiredOpenLimitsCount,
+    benchmarkTimeSeries,
     weeklyBudgetUsd,
     updateWeeklyBudgetUsd,
     loadingInitial,
     syncingMarket,
+    syncingSentinel,
     syncError,
     isStale,
     cloudMode,
     cycle,
     capitulation,
+    leverage,
     scoring,
     execution,
     portfolio,
     vault,
     syncMarket,
+    runSentinelNow,
+    testTelegramNow,
+    generateBriefingNow,
+    toggleActiveDcaSymbol,
     updateSystemState,
     saveBrakeToReserve,
     recordMarketBuy,
+    recordManualHoldingEntry,
+    importPortfolioTransactions,
+    recordAaveBoost,
+    recordAaveRepay,
+    recordStakingYield,
     createLimitOrder,
     fillLimitOrder,
     expireLimitOrderAndRefund,
+    updateTransaction,
     deleteTransaction,
     recordRotation,
     confirmColdStorageMove,

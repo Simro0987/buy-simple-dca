@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { X, CheckCircle2 } from 'lucide-react';
 import type { AdvisorSymbol } from '@/lib/advisorAssets';
+import { parseFlexibleNumber } from '@/lib/portfolioImport';
 import { formatPriceUsd, formatUsd } from '@/components/advisor/formatters';
 
 export interface MarketBuyDraft {
@@ -8,6 +9,8 @@ export interface MarketBuyDraft {
   suggestedUsd: number;
   spotPriceUsd: number;
   deductFromReserveUsd?: number;
+  coldAllocationUsd?: number;
+  aaveAllocationUsd?: number;
   note?: string;
 }
 
@@ -20,6 +23,8 @@ interface Props {
     priceUsd: number;
     totalUsd: number;
     deductFromReserveUsd?: number;
+    coldAllocationUsd?: number;
+    aaveAllocationUsd?: number;
     note?: string;
   }) => Promise<void>;
 }
@@ -27,6 +32,7 @@ interface Props {
 export function RecordMarketBuyModal({ draft, onClose, onConfirm }: Props) {
   const [totalUsd, setTotalUsd] = useState('');
   const [priceUsd, setPriceUsd] = useState('');
+  const [coldUsdInput, setColdUsdInput] = useState('');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -34,14 +40,23 @@ export function RecordMarketBuyModal({ draft, onClose, onConfirm }: Props) {
     if (!draft) return;
     setTotalUsd(draft.suggestedUsd.toFixed(2));
     setPriceUsd(draft.spotPriceUsd > 0 ? String(Number(draft.spotPriceUsd.toFixed(4))) : '');
+    setColdUsdInput(
+      draft.symbol === 'BTC' && typeof draft.coldAllocationUsd === 'number'
+        ? draft.coldAllocationUsd.toFixed(2)
+        : '',
+    );
     setNote(draft.note ?? 'Market nákup (Advisor)');
   }, [draft]);
 
   if (!draft) return null;
 
-  const usd = Number(totalUsd.replace(',', '.')) || 0;
-  const px = Number(priceUsd.replace(',', '.')) || 0;
+  const usd = parseFlexibleNumber(totalUsd) || 0;
+  const px = parseFlexibleNumber(priceUsd) || 0;
   const qty = usd > 0 && px > 0 ? usd / px : 0;
+
+  const isBtcSplit = draft.symbol === 'BTC' && typeof draft.coldAllocationUsd === 'number';
+  const parsedCold = isBtcSplit ? Math.min(usd, Math.max(0, parseFlexibleNumber(coldUsdInput) || 0)) : 0;
+  const parsedAave = isBtcSplit ? Math.max(0, Number((usd - parsedCold).toFixed(2))) : usd;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,6 +69,8 @@ export function RecordMarketBuyModal({ draft, onClose, onConfirm }: Props) {
         priceUsd: px,
         totalUsd: usd,
         deductFromReserveUsd: draft.deductFromReserveUsd,
+        coldAllocationUsd: isBtcSplit ? parsedCold : undefined,
+        aaveAllocationUsd: isBtcSplit ? parsedAave : undefined,
         note: note.trim() || 'Market nákup (Advisor)',
       });
       onClose();
@@ -81,9 +98,8 @@ export function RecordMarketBuyModal({ draft, onClose, onConfirm }: Props) {
           <label className="block space-y-1">
             <span className="text-xs text-zinc-400">Skutočná suma nákupu (USD)</span>
             <input
-              type="number"
-              step="any"
-              min="0.01"
+              type="text"
+              inputMode="decimal"
               required
               value={totalUsd}
               onChange={(e) => setTotalUsd(e.target.value)}
@@ -92,24 +108,49 @@ export function RecordMarketBuyModal({ draft, onClose, onConfirm }: Props) {
           </label>
           <label className="block space-y-1">
             <span className="text-xs text-zinc-400">
-              Skutočná nákupná cena (USD · spot {formatPriceUsd(draft.spotPriceUsd)})
+              Skutočná / priemerná nákupná cena (USD · spot {formatPriceUsd(draft.spotPriceUsd)})
             </span>
             <input
-              type="number"
-              step="any"
-              min="0.000001"
+              type="text"
+              inputMode="decimal"
               required
               value={priceUsd}
               onChange={(e) => setPriceUsd(e.target.value)}
               className="w-full rounded-xl bg-white/5 border border-white/15 px-3 py-2 text-sm data-value focus:outline-none focus:border-emerald-400"
             />
           </label>
+
+          {isBtcSplit && (
+            <div className="rounded-xl bg-sky-500/10 border border-sky-500/25 p-3 space-y-2">
+              <p className="text-[11px] font-semibold text-sky-300">
+                Cieľové rozdelenie 67 % Cold Storage / 33 % Aave WBTC
+              </p>
+              <label className="block space-y-1">
+                <span className="text-[11px] text-zinc-300">Z toho na Cold Storage (USD · čaká na dávku $1 000)</span>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  max={usd}
+                  value={coldUsdInput}
+                  onChange={(e) => setColdUsdInput(e.target.value)}
+                  className="w-full rounded-lg bg-black/40 border border-white/15 px-2.5 py-1.5 text-xs data-value focus:outline-none focus:border-sky-400"
+                />
+              </label>
+              <div className="flex items-center justify-between text-[11px] text-zinc-300">
+                <span>Na Arbitrum Aave WBTC (33 %):</span>
+                <span className="font-semibold text-emerald-300 data-value">{formatUsd(parsedAave, 2)}</span>
+              </div>
+            </div>
+          )}
+
           <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-3 flex items-center justify-between text-xs">
             <span className="text-zinc-300">Vypočítané kusy:</span>
             <span className="font-semibold text-emerald-300 data-value">
               {qty > 0 ? `${qty.toFixed(draft.symbol === 'BTC' ? 6 : 4)} ${draft.symbol}` : '—'}
             </span>
           </div>
+
           <label className="block space-y-1">
             <span className="text-xs text-zinc-400">Poznámka</span>
             <input

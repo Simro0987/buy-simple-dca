@@ -4,15 +4,16 @@ import {
   ArrowUpRight,
   Clock,
   Lock,
+  PlusCircle,
+  Repeat,
   Settings2,
   Shield,
   Sparkles,
   Vault,
-  Repeat,
 } from 'lucide-react';
+import type { AdvisorSymbol, SystemState } from '@/lib/advisorAssets';
 import type { VaultEngineResult } from '@/lib/vaultEngine';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
-import type { SystemState } from '@/lib/advisorAssets';
 import { formatPriceUsd, formatUsd } from '@/components/advisor/formatters';
 
 interface Props {
@@ -20,6 +21,7 @@ interface Props {
   cycle: CycleEvaluationResult;
   vault: VaultEngineResult;
   onOpenSettings: () => void;
+  onOpenStakingModal: (symbol: AdvisorSymbol) => void;
   onRecordVaultDripOut: (amountUsd: number) => Promise<void>;
   onRecordVaultBridge: (bridgeUsd: number) => Promise<void>;
   onRecordVaultDripIn: (params: { fromSusdsUsd: number; fromGldxUsd: number }) => Promise<void>;
@@ -30,6 +32,7 @@ export function VaultScreen({
   cycle,
   vault,
   onOpenSettings,
+  onOpenStakingModal,
   onRecordVaultDripOut,
   onRecordVaultBridge,
   onRecordVaultDripIn,
@@ -63,7 +66,6 @@ export function VaultScreen({
         ? weeklyDrip.amountUsd
         : 0;
 
-  // Priority draw: sUSDS first, then GLDx (NEVER SPYx or BRK.Bx)
   const inFromSusds = Math.min(bySymbol.sUSDS.valueUsd, effectiveInUsd);
   const inFromGldx = Math.min(bySymbol.GLDx.valueUsd, Math.max(0, effectiveInUsd - inFromSusds));
 
@@ -97,7 +99,6 @@ export function VaultScreen({
           </button>
         </div>
 
-        {/* 80 / 20 Visual Split Summary */}
         <div className="grid grid-cols-2 gap-2">
           <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-2.5">
             <p className="text-[10px] uppercase tracking-wider text-emerald-300 font-semibold">
@@ -156,25 +157,39 @@ export function VaultScreen({
           {bearAmmoRows.map((row) => (
             <div
               key={row.symbol}
-              className="rounded-xl bg-white/[0.03] border border-white/10 p-3 flex items-center justify-between gap-2"
+              className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-2"
             >
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-bold text-white">{row.symbol}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-300">
-                    {row.network}
-                  </span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-bold text-white">{row.symbol}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-300">
+                      {row.network}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400 data-value mt-0.5">
+                    {row.quantity.toLocaleString('sk-SK', { maximumFractionDigits: 4 })} ks · {formatPriceUsd(row.priceUsd)}
+                  </p>
                 </div>
-                <p className="text-[11px] text-zinc-400 data-value mt-0.5">
-                  {row.quantity.toLocaleString('sk-SK', { maximumFractionDigits: 4 })} ks · {formatPriceUsd(row.priceUsd)}
-                </p>
+                <div className="text-right shrink-0">
+                  <p className="text-sm font-bold text-white data-value">{formatUsd(row.valueUsd, 2)}</p>
+                  <p className="text-[11px] text-emerald-300 data-value">
+                    {row.currentSharePct.toFixed(1)} % / cieľ {row.targetPct} %
+                  </p>
+                </div>
               </div>
-              <div className="text-right shrink-0">
-                <p className="text-sm font-bold text-white data-value">{formatUsd(row.valueUsd, 2)}</p>
-                <p className="text-[11px] text-emerald-300 data-value">
-                  {row.currentSharePct.toFixed(1)} % / cieľ {row.targetPct} %
-                </p>
-              </div>
+              {row.symbol === 'sUSDS' && (
+                <div className="pt-1.5 border-t border-white/5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => onOpenStakingModal('sUSDS')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-[11px] font-semibold text-emerald-300"
+                  >
+                    <PlusCircle className="w-3.5 h-3.5" />
+                    Staking výnos (sUSDS)
+                  </button>
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -255,7 +270,6 @@ export function VaultScreen({
           </div>
         )}
 
-        {/* Progress bar $X / $500 */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs">
             <span className="text-zinc-400">Nahromadené na premostenie</span>
@@ -273,7 +287,6 @@ export function VaultScreen({
           </div>
         </div>
 
-        {/* Exact breakdown 42.86% GLDx / 37.14% SPYx / 20.00% BRK.Bx */}
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="rounded-xl bg-white/[0.03] border border-white/10 p-2">
             <p className="text-[10px] text-emerald-300 font-semibold">GLDx · 42.86 %</p>
@@ -307,7 +320,6 @@ export function VaultScreen({
             </div>
           )}
 
-          {/* Action 1: Zapísať odliv (WBTC -> sUSDS) */}
           <div className="flex items-center gap-2">
             <input
               type="number"
@@ -344,7 +356,6 @@ export function VaultScreen({
             </button>
           </div>
 
-          {/* Action 2: Zapísať dávkový bridge na Solanu */}
           <button
             type="button"
             disabled={busyAction === 'vault_bridge' || solanaBridge.pendingUsd <= 0}
@@ -359,7 +370,6 @@ export function VaultScreen({
             </span>
           </button>
 
-          {/* Action 3: Zapísať prítok do BTC (Munícia -> WBTC) */}
           <div className="flex items-center gap-2">
             <input
               type="number"

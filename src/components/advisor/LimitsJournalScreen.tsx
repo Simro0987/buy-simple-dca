@@ -1,17 +1,21 @@
 import { useMemo, useState } from 'react';
 import {
+  BookOpen,
   CheckCircle2,
   Clock,
   Download,
   FileJson,
+  Pencil,
   RotateCcw,
   Trash2,
-  BookOpen,
+  Upload,
 } from 'lucide-react';
 import type {
   AdvisorLimitOrder,
   AdvisorTransaction,
+  AiBriefingRow,
   MarketCache,
+  ProtocolAlertRow,
   SystemState,
 } from '@/lib/advisorAssets';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
@@ -20,11 +24,13 @@ import type { ScoringEngineResult } from '@/lib/scoringEngine';
 import type { ExecutionPlanResult } from '@/lib/executionEngine';
 import type { PortfolioAndRotationResult } from '@/lib/rotationEngine';
 import type { VaultEngineResult } from '@/lib/vaultEngine';
+import type { DefiSaverLeverageResult } from '@/lib/leverageEngine';
 import {
   buildDeterministicJsonReport,
   buildTransactionsCsv,
   triggerFileDownload,
 } from '@/lib/exportUtils';
+import { parseFlexibleNumber } from '@/lib/portfolioImport';
 import {
   formatCountdownSk,
   formatDateSk,
@@ -37,18 +43,23 @@ interface Props {
   market: MarketCache | null;
   cycle: CycleEvaluationResult;
   capitulation: CapitulationEngineResult;
+  leverage: DefiSaverLeverageResult;
   scoring: ScoringEngineResult;
   execution: ExecutionPlanResult;
   portfolio: PortfolioAndRotationResult;
   vault: VaultEngineResult;
+  protocolAlerts: ProtocolAlertRow[];
+  latestBriefing: AiBriefingRow | null;
   limitOrders: AdvisorLimitOrder[];
   transactions: AdvisorTransaction[];
-  onFillLimitOrder: (orderId: string) => Promise<void>;
+  onOpenImportModal: () => void;
+  onFillLimitOrder: (orderId: string, actualPriceUsd?: number) => Promise<void>;
   onExpireLimitOrder: (orderId: string) => Promise<void>;
+  onEditTransaction: (tx: AdvisorTransaction) => void;
   onDeleteTransaction: (txId: string) => Promise<void>;
 }
 
-type TxFilter = 'ALL' | 'DCA' | 'LIMIT' | 'ROTATION' | 'VAULT' | 'COLD';
+type TxFilter = 'ALL' | 'DCA' | 'LIMIT' | 'ROTATION' | 'VAULT' | 'LEVERAGE' | 'YIELD' | 'COLD';
 
 const TX_TYPE_LABELS: Record<AdvisorTransaction['tx_type'], string> = {
   BUY_DCA: 'DCA Market',
@@ -58,6 +69,9 @@ const TX_TYPE_LABELS: Record<AdvisorTransaction['tx_type'], string> = {
   DRIP_IN_BTC: 'Prítok → WBTC',
   VAULT_BRIDGE: 'Solana Bridge',
   COLD_STORAGE_MOVE: 'Cold Storage',
+  AAVE_BOOST: 'Aave Boost',
+  AAVE_REPAY: 'Aave Repay',
+  STAKING_YIELD: 'Staking výnos',
 };
 
 export function LimitsJournalScreen({
@@ -65,18 +79,24 @@ export function LimitsJournalScreen({
   market,
   cycle,
   capitulation,
+  leverage,
   scoring,
   execution,
   portfolio,
   vault,
+  protocolAlerts,
+  latestBriefing,
   limitOrders,
   transactions,
+  onOpenImportModal,
   onFillLimitOrder,
   onExpireLimitOrder,
+  onEditTransaction,
   onDeleteTransaction,
 }: Props) {
   const [filter, setFilter] = useState<TxFilter>('ALL');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [fillPrices, setFillPrices] = useState<Record<string, string>>({});
 
   const openLimits = useMemo(
     () => limitOrders.filter((l) => l.status === 'OPEN'),
@@ -92,6 +112,8 @@ export function LimitsJournalScreen({
       if (filter === 'VAULT') {
         return tx.tx_type === 'DRIP_OUT_VAULT' || tx.tx_type === 'DRIP_IN_BTC' || tx.tx_type === 'VAULT_BRIDGE';
       }
+      if (filter === 'LEVERAGE') return tx.tx_type === 'AAVE_BOOST' || tx.tx_type === 'AAVE_REPAY';
+      if (filter === 'YIELD') return tx.tx_type === 'STAKING_YIELD';
       if (filter === 'COLD') return tx.tx_type === 'COLD_STORAGE_MOVE';
       return true;
     });
@@ -114,6 +136,9 @@ export function LimitsJournalScreen({
       portfolio,
       vault,
       limitOrders,
+      leverage,
+      protocolAlerts,
+      latestBriefing,
     });
     const stamp = new Date().toISOString().slice(0, 10);
     triggerFileDownload(
@@ -189,15 +214,48 @@ export function LimitsJournalScreen({
                     </span>
                   </div>
 
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-black/40 border border-white/10 px-2.5 py-1.5 text-[11px]">
+                    <label className="flex items-center gap-1.5 text-zinc-300 min-w-0">
+                      <span className="shrink-0">Cena vyplnenia ($):</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={fillPrices[order.id] ?? String(order.target_price_usd)}
+                        onChange={(e) =>
+                          setFillPrices((prev) => ({ ...prev, [order.id]: e.target.value }))
+                        }
+                        className="w-24 rounded-md bg-white/5 border border-white/15 px-2 py-0.5 text-xs data-value text-white focus:outline-none focus:border-emerald-400"
+                      />
+                    </label>
+                    <span className="text-[10px] text-emerald-300 data-value shrink-0">
+                      {(() => {
+                        const px = parseFlexibleNumber(fillPrices[order.id] ?? String(order.target_price_usd));
+                        return px > 0
+                          ? `≈ ${(order.order_usd / px).toFixed(order.asset_symbol === 'BTC' ? 6 : 4)} ${order.asset_symbol}`
+                          : '—';
+                      })()}
+                    </span>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       disabled={busyId === order.id}
-                      onClick={() => runBusy(order.id, () => onFillLimitOrder(order.id))}
+                      onClick={() => {
+                        const editedPx = parseFlexibleNumber(
+                          fillPrices[order.id] ?? String(order.target_price_usd),
+                        );
+                        void runBusy(order.id, () =>
+                          onFillLimitOrder(
+                            order.id,
+                            Number.isFinite(editedPx) && editedPx > 0 ? editedPx : order.target_price_usd,
+                          ),
+                        );
+                      }}
                       className="inline-flex items-center justify-center gap-1 py-2 px-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-xs font-semibold disabled:opacity-50"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>Vyplnené</span>
+                      <span>Zapísať Limit</span>
                     </button>
                     <button
                       type="button"
@@ -216,7 +274,7 @@ export function LimitsJournalScreen({
         )}
       </section>
 
-      {/* SECTION 2: TRANSACTIONS JOURNAL + CSV / JSON EXPORTS (Prompt 4) */}
+      {/* SECTION 2: TRANSACTIONS JOURNAL + CSV / JSON EXPORTS */}
       <section className="rounded-2xl bg-[#0B0D11] border border-white/10 p-4 space-y-3">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
@@ -224,8 +282,15 @@ export function LimitsJournalScreen({
             Denník transakcií ({filteredTxs.length})
           </h2>
 
-          {/* 2 Export Buttons right next to journal title */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={onOpenImportModal}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/35 text-purple-200 text-[11px] font-semibold"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Import CSV / JSON
+            </button>
             <button
               type="button"
               onClick={handleExportCsv}
@@ -240,7 +305,7 @@ export function LimitsJournalScreen({
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-[11px] font-semibold"
             >
               <FileJson className="w-3.5 h-3.5" />
-              Export JSON reportu
+              Export JSON
             </button>
           </div>
         </div>
@@ -253,6 +318,8 @@ export function LimitsJournalScreen({
               ['DCA', 'DCA'],
               ['LIMIT', 'Limity'],
               ['ROTATION', 'Rotácie'],
+              ['LEVERAGE', 'Aave Páka'],
+              ['YIELD', 'Staking'],
               ['VAULT', 'Trezor'],
               ['COLD', 'Cold Storage'],
             ] as const
@@ -294,7 +361,7 @@ export function LimitsJournalScreen({
                     <p className="text-[10px] text-zinc-400 mt-0.5">{formatDateSk(tx.created_at)}</p>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <div className="text-right">
                       <p className="text-xs font-bold text-white data-value">
                         {formatUsd(tx.total_usd, 2)}
@@ -304,6 +371,14 @@ export function LimitsJournalScreen({
                         {formatPriceUsd(tx.price_usd)}
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      aria-label="Upraviť transakciu"
+                      onClick={() => onEditTransaction(tx)}
+                      className="p-1.5 rounded-lg bg-white/5 hover:bg-sky-500/20 text-zinc-400 hover:text-sky-300"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       type="button"
                       aria-label="Zmazať transakciu"
