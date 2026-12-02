@@ -37,7 +37,7 @@ export function StakingYieldModal({ symbol, onClose, onConfirm }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full max-w-md bg-[#0B0D11] border border-white/15 rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 text-white shadow-2xl">
+      <div className="w-full max-w-md bg-[#0F131A]/95 backdrop-blur-xl border border-white/[0.08] rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 text-white shadow-2xl">
         <div className="flex items-center justify-between pb-3 border-b border-white/10">
           <h3 className="text-base font-semibold">Zapísať Staking výnos · {symbol}</h3>
           <button

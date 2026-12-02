@@ -108,7 +108,7 @@ export function PortfolioSettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto bg-[#0B0D11] border border-white/15 rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 text-white shadow-2xl">
+      <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto bg-[#0F131A]/95 backdrop-blur-xl border border-white/[0.08] rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 text-white shadow-2xl">
         <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
           <div className="flex items-center gap-2 min-w-0">
             <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />

@@ -45,9 +45,15 @@ export default {
           foreground: "hsl(var(--accent-foreground))",
         },
 
-        /* ── Web3 "Deep Space" palette ───────────────────────────────── */
-        // Backgrounds
-        'space':       { DEFAULT: '#050505', soft: '#0A0A0F', card: '#0F0F1A' },
+        /* ── Obsidian Private Wealth × Institutional DeFi Terminal ─── */
+        'obsidian': {
+          canvas: '#07090D',
+          sidebar: '#0A0D13',
+          surface: '#0F131A',
+          elevated: '#111620',
+        },
+        /* ── Web3 "Deep Space" palette (preserved for legacy views) ── */
+        'space':       { DEFAULT: '#07090D', soft: '#0A0D13', card: '#0F131A' },
         // Neon accents
         'neon-purple': { DEFAULT: '#9945FF', glow: '#9945FF40', soft: '#9945FF20' },
         'neon-green':  { DEFAULT: '#14F195', glow: '#14F19540', soft: '#14F19520' },

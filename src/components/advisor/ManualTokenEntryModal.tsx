@@ -103,7 +103,7 @@ export function ManualTokenEntryModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#0D1016] border border-white/15 p-4 space-y-3.5 shadow-2xl">
+      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#0F131A]/95 backdrop-blur-xl border border-white/[0.08] p-4 sm:p-5 space-y-3.5 shadow-2xl">
         <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
           <div className="flex items-center gap-2 min-w-0">
             <PlusCircle className="w-4 h-4 text-emerald-400 shrink-0" />

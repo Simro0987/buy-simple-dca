@@ -1,15 +1,14 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   Brain,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
-  Copy,
   Lock,
   Newspaper,
   PiggyBank,
@@ -18,7 +17,8 @@ import {
   Sparkles,
   Wallet,
 } from 'lucide-react';
-import type { AiBriefingRow, MarketCache, SystemState } from '@/lib/advisorAssets';
+import type { AiBriefingRow, MarketCache, NetworkId, SystemState } from '@/lib/advisorAssets';
+import { getMarketCacheTimestamp } from '@/lib/advisorMarketSync';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import type { CapitulationEngineResult } from '@/lib/capitulationEngine';
 import type { ScoringEngineResult } from '@/lib/scoringEngine';
@@ -32,6 +32,7 @@ import type { DailyQuotaResult } from '@/lib/briefingSanitizer';
 import type { BriefingUnconfiguredPreview } from '@/hooks/useAdvisorState';
 import type { MarketBuyDraft } from '@/components/advisor/RecordMarketBuyModal';
 import { formatDateSk, formatPct, formatPriceUsd, formatUsd } from '@/components/advisor/formatters';
+import { CopyPill, NetworkBadge, formatDotDecimal } from '@/components/advisor/TerminalPrimitives';
 
 interface Props {
   systemState: SystemState;
@@ -55,21 +56,37 @@ interface Props {
   briefingError: string | null;
   onGenerateBriefing: () => Promise<unknown>;
   onOpenMarketBuy: (draft: MarketBuyDraft) => void;
-  onCreateLimitOrder: (params: { symbol: MarketBuyDraft['symbol']; targetPriceUsd: number; orderUsd: number }) => Promise<void>;
+  onCreateLimitOrder: (params: {
+    symbol: MarketBuyDraft['symbol'];
+    targetPriceUsd: number;
+    orderUsd: number;
+  }) => Promise<void>;
   onSaveBrakeToReserve: (usd: number) => Promise<void>;
   onRecordVaultDripOut: (amountUsd: number) => Promise<void>;
   onRecordVaultDripIn: (params: { fromSusdsUsd: number; fromGldxUsd: number }) => Promise<void>;
 }
 
-const ZONE_BADGE_CLASSES: Record<CycleEvaluationResult['zone']['tone'], string> = {
-  emerald: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  teal: 'bg-teal-500/15 text-teal-300 border-teal-500/30',
-  sky: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  slate: 'bg-zinc-500/15 text-zinc-300 border-zinc-500/30',
-  amber: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  orange: 'bg-orange-500/15 text-orange-300 border-orange-500/30',
-  red: 'bg-red-500/15 text-red-300 border-red-500/30',
+const ZONE_PILL_CLASSES: Record<CycleEvaluationResult['zone']['tone'], string> = {
+  emerald: 'bg-emerald-500/12 text-emerald-300 border-emerald-500/28',
+  teal: 'bg-teal-500/12 text-teal-300 border-teal-500/28',
+  sky: 'bg-sky-400/12 text-sky-300 border-sky-400/28',
+  slate: 'bg-white/[0.06] text-zinc-200 border-white/[0.12]',
+  amber: 'bg-amber-500/12 text-amber-300 border-amber-500/28',
+  orange: 'bg-orange-500/12 text-orange-300 border-orange-500/28',
+  red: 'bg-rose-500/12 text-rose-300 border-rose-500/28',
 };
+
+const ZONE_GLOW_CLASSES: Record<CycleEvaluationResult['zone']['tone'], string> = {
+  emerald: 'from-emerald-500/[0.08] via-transparent to-transparent',
+  teal: 'from-teal-500/[0.08] via-transparent to-transparent',
+  sky: 'from-sky-500/[0.08] via-transparent to-transparent',
+  slate: 'from-white/[0.04] via-transparent to-transparent',
+  amber: 'from-amber-500/[0.08] via-transparent to-transparent',
+  orange: 'from-orange-500/[0.08] via-transparent to-transparent',
+  red: 'from-rose-500/[0.09] via-transparent to-transparent',
+};
+
+type NetworkFilterTab = 'ALL' | NetworkId;
 
 export function AdvisorScreen({
   systemState,
@@ -103,20 +120,8 @@ export function AdvisorScreen({
   const [briefingOpen, setBriefingOpen] = useState(false);
   const [headlinesOpen, setHeadlinesOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [copiedSymbol, setCopiedSymbol] = useState<string | null>(null);
   const [budgetText, setBudgetText] = useState<string>(String(weeklyBudgetUsd));
-
-  const handleCopyOrder = async (symbolKey: string, text: string) => {
-    try {
-      await navigator.clipboard?.writeText(text);
-    } catch {
-      // clipboard API fallback ignored
-    }
-    setCopiedSymbol(symbolKey);
-    setTimeout(() => {
-      setCopiedSymbol((prev) => (prev === symbolKey ? null : prev));
-    }, 1800);
-  };
+  const [networkTab, setNetworkTab] = useState<NetworkFilterTab>('ALL');
 
   const handleBudgetInput = (raw: string) => {
     setBudgetText(raw);
@@ -148,27 +153,169 @@ export function AdvisorScreen({
   const activeSanitizedHeadlines =
     briefingUnconfigured?.sanitizedHeadlines ?? latestBriefing?.sanitized_headlines ?? [];
 
+  // Live status pill freshness tiers (< 6h OK, 6-24h OLDER, > 24h STALE)
+  const marketTs = getMarketCacheTimestamp(market);
+  const ageHours = marketTs !== null ? (Date.now() - marketTs) / 3600000 : Infinity;
+  const dataPillState: 'OK' | 'OLDER' | 'STALE' =
+    !market?.btc_price_usd || ageHours > 24
+      ? 'STALE'
+      : ageHours > 6
+        ? 'OLDER'
+        : 'OK';
+
+  const fearGreedVal = market?.fear_greed_index ?? null;
+  const fearGreedToneClass =
+    fearGreedVal === null
+      ? 'text-zinc-300'
+      : fearGreedVal < 25
+        ? 'text-rose-400'
+        : fearGreedVal <= 55
+          ? 'text-amber-400'
+          : 'text-emerald-400';
+
+  const aaveApyVal = leverage.aaveUsdcBorrowApy;
+  const aavePillClass =
+    aaveApyVal === null
+      ? 'border-white/[0.08] bg-[#0F131A]/85 text-zinc-300'
+      : aaveApyVal > 10
+        ? 'border-rose-500/35 bg-rose-500/12 text-rose-300'
+        : 'border-emerald-500/30 bg-emerald-500/12 text-emerald-300';
+
+  const sBtcMarkerPct = Math.max(0, Math.min(100, cycle.sBtc));
+
+  const networkTotalsMap = useMemo(() => {
+    const map: Record<NetworkId, number> = {
+      ARBITRUM: 0,
+      SOLANA: 0,
+      HYPEREVM: 0,
+      NEAR: 0,
+    };
+    for (const o of execution.orders) {
+      const effNet: NetworkId = o.redirectedToSusds ? 'ARBITRUM' : o.asset.network;
+      map[effNet] = (map[effNet] ?? 0) + o.totalUsd;
+    }
+    return map;
+  }, [execution.orders]);
+
+  const extraActiveNetworks = useMemo(() => {
+    const extra: NetworkId[] = [];
+    if (networkTotalsMap.HYPEREVM > 0) extra.push('HYPEREVM');
+    if (networkTotalsMap.NEAR > 0) extra.push('NEAR');
+    return extra;
+  }, [networkTotalsMap]);
+
+  const visibleOrders = useMemo(() => {
+    if (networkTab === 'ALL') return execution.orders;
+    return execution.orders.filter((o) => {
+      const effNet: NetworkId = o.redirectedToSusds ? 'ARBITRUM' : o.asset.network;
+      return effNet === networkTab;
+    });
+  }, [execution.orders, networkTab]);
+
   return (
-    <div className="space-y-4">
-      {/* Phase 4.6: Emergency Top Red Banner if ANY Sentinel check is CRITICAL */}
+    <div className="space-y-5">
+      {/* Emergency Top Crimson Banner if ANY Sentinel check is CRITICAL */}
       {sentinelSummary.overallSeverity === 'CRITICAL' && (
-        <div className="rounded-2xl border border-red-500/70 bg-red-500/20 p-3.5 text-xs text-red-100 space-y-1.5 shadow-lg">
-          <div className="flex items-center gap-2 font-extrabold text-red-200">
-            <ShieldAlert className="w-4 h-4 text-red-300 shrink-0" />
+        <div className="rounded-2xl border border-rose-500/45 bg-rose-500/12 backdrop-blur-md p-4 text-xs text-rose-100 space-y-1.5 shadow-lg">
+          <div className="flex items-center gap-2 font-semibold text-rose-200">
+            <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
             <span>KRITICKÝ EXPLOIT SENTINEL ALERT — OKAMŽITE PREVERIŤ!</span>
           </div>
           {sentinelSummary.criticalAlerts.map((a) => (
-            <p key={a.protocol_key} className="text-red-100/95">
+            <p key={a.protocol_key} className="text-rose-100/90">
               • <strong>{a.protocol_label}:</strong> {a.message}
             </p>
           ))}
         </div>
       )}
 
+      {/* 1. LIVE TELEMETRY STRIP (8 compact obsidian pills) */}
+      <section
+        data-testid="advisor-status-pills"
+        aria-label="Živý stav trhu"
+        className="flex flex-wrap items-center gap-1.5"
+      >
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0F131A]/85 px-3 py-1.5 text-xs text-zinc-400">
+          <span>BTC cena</span>
+          <strong className="text-white font-semibold data-value">
+            {formatPriceUsd(market?.btc_price_usd)}
+          </strong>
+        </div>
+
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0F131A]/85 px-3 py-1.5 text-xs text-zinc-400">
+          <span>200W SMA</span>
+          <strong className="text-zinc-100 font-semibold data-value">
+            {formatPriceUsd(market?.btc_200w_sma)}
+          </strong>
+        </div>
+
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0F131A]/85 px-3 py-1.5 text-xs text-zinc-400">
+          <span>50D EMA</span>
+          <strong className="text-zinc-100 font-semibold data-value">
+            {formatPriceUsd(market?.btc_50d_ema)}
+          </strong>
+        </div>
+
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0F131A]/85 px-3 py-1.5 text-xs text-zinc-400">
+          <span>Fear &amp; Greed</span>
+          <strong className={`font-semibold data-value ${fearGreedToneClass}`}>
+            {fearGreedVal !== null ? `${fearGreedVal}/100` : '—'}
+          </strong>
+        </div>
+
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0F131A]/85 px-3 py-1.5 text-xs text-zinc-400">
+          <span>MSTR mNAV</span>
+          <strong className="text-zinc-100 font-semibold data-value">
+            {market?.mstr_mnav !== null && market?.mstr_mnav !== undefined
+              ? `${market.mstr_mnav.toFixed(2)}×`
+              : '—'}
+          </strong>
+        </div>
+
+        <div
+          className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium data-value ${aavePillClass}`}
+        >
+          {aaveApyVal !== null
+            ? `Aave APY: ${aaveApyVal.toFixed(1).replace('.', ',')} %`
+            : 'Aave APY: N/A'}
+        </div>
+
+        <div
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium ${
+            vault.solanaBridge.nasdaqOpen
+              ? 'border-emerald-500/28 bg-emerald-500/10 text-emerald-300'
+              : 'border-white/[0.08] bg-[#0F131A]/85 text-zinc-400'
+          }`}
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              vault.solanaBridge.nasdaqOpen ? 'bg-emerald-400' : 'bg-zinc-500'
+            }`}
+          />
+          <span>{vault.solanaBridge.nasdaqOpen ? 'NASDAQ OTVORENÁ' : 'NASDAQ ZATVORENÁ'}</span>
+        </div>
+
+        <div
+          className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold ${
+            dataPillState === 'OK'
+              ? 'border-emerald-500/30 bg-emerald-500/12 text-emerald-300'
+              : dataPillState === 'OLDER'
+                ? 'border-amber-500/35 bg-amber-500/12 text-amber-300'
+                : 'border-rose-500/35 bg-rose-500/12 text-rose-300'
+          }`}
+        >
+          {dataPillState === 'OK'
+            ? '✓ DÁTA OK'
+            : dataPillState === 'OLDER'
+              ? 'DÁTA STARŠIE'
+              : 'NEAKTUÁLNE DÁTA'}
+        </div>
+      </section>
+
       {/* Global API Sanity / Stale Warning */}
       {(syncError || isStale || market?.sanity_status === 'VERIFY_DATA') && (
-        <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-3.5 text-xs text-red-200 space-y-1.5">
-          <div className="flex items-center gap-2 font-semibold text-red-300">
+        <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200 space-y-1.5">
+          <div className="flex items-center gap-2 font-semibold text-rose-300">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>
               {syncError
@@ -178,107 +325,128 @@ export function AdvisorScreen({
                   : 'OVERIŤ DÁTA — Niektoré API ceny vyžadujú kontrolu'}
             </span>
           </div>
-          {syncError && <p className="text-red-200/90">{syncError}</p>}
+          {syncError && <p className="text-rose-200/90">{syncError}</p>}
           {market?.sanity_warnings?.slice(0, 3).map((w, i) => (
-            <p key={i} className="text-red-200/80">
+            <p key={i} className="text-rose-200/80">
               • {w}
             </p>
           ))}
         </div>
       )}
 
-      {/* CARD 1: BTC CYCLE TEPLOMER + WEEKLY VAULT DRIP + RADAR DNA */}
-      <section className="rounded-2xl bg-[#0B0D11] border border-white/10 p-4 space-y-3.5">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium">
-              BTC Cycle Teplomer
-            </p>
-            <div className="flex items-baseline gap-2 mt-0.5 flex-wrap">
-              <span className="text-3xl font-extrabold text-white data-value">
-                {cycle.sBtc.toFixed(1)}
-              </span>
-              <span className="text-xs text-zinc-400">/ 100</span>
-              <span
-                className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${ZONE_BADGE_CLASSES[cycle.zone.tone]}`}
-              >
-                {cycle.zone.titleSk} ({cycle.zone.rangeLabel})
-              </span>
-            </div>
+      {/* 2. HERO CARD: BTC CYCLE TEPLOMER (S_BTC) */}
+      <section className="obsidian-card relative overflow-hidden p-4 sm:p-5 space-y-4">
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b ${ZONE_GLOW_CLASSES[cycle.zone.tone]}`}
+        />
+
+        {/* Top Row: Pulse + Title on left; Regime badge + Pivot/ATH metadata on right */}
+        <div className="relative flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Activity className="w-4 h-4 text-emerald-400 shrink-0" />
+            <h2 className="text-sm font-medium text-zinc-200 tracking-tight">
+              BTC Cycle Teplomer (S_BTC)
+            </h2>
           </div>
 
-          <div className="text-right shrink-0">
+          <div className="text-right shrink-0 space-y-1">
             <span
-              className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded-lg border ${
+              className={`inline-block text-[10px] font-semibold tracking-wider px-2.5 py-0.5 rounded-full border ${
                 cycle.phase === 'BEAR_MARKET'
-                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                  ? 'bg-rose-500/12 text-rose-300 border-rose-500/30'
+                  : 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
               }`}
             >
-              {cycle.phaseLabelSk}
+              {cycle.phase}
             </span>
-            <p className="text-[11px] text-zinc-400 mt-1 data-value">
-              Týž. {cycle.weeksSincePivot.toFixed(0)} / {cycle.expectedPhaseWeeks.toFixed(0)}
+            <p className="text-[10px] text-zinc-400 data-value whitespace-nowrap">
+              {cycle.weeksSincePivot.toFixed(1)} týž. od pivotu · ATH -{cycle.drawdownFromAthPct.toFixed(1)} %
             </p>
           </div>
         </div>
 
-        {/* 3 S_BTC components */}
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-xl bg-white/[0.03] border border-white/10 p-2">
-            <p className="text-[10px] text-zinc-400">Valuácia (55 %)</p>
-            <p className="text-sm font-bold text-white data-value">{cycle.pValuation.toFixed(0)}</p>
-          </div>
-          <div className="rounded-xl bg-white/[0.03] border border-white/10 p-2">
-            <p className="text-[10px] text-zinc-400">Momentum (35 %)</p>
-            <p className="text-sm font-bold text-white data-value">{cycle.pMomentum.toFixed(0)}</p>
-          </div>
-          <div className="rounded-xl bg-white/[0.03] border border-white/10 p-2">
-            <p className="text-[10px] text-zinc-400">Čas EWMA (10 %)</p>
-            <p className="text-sm font-bold text-white data-value">{cycle.pTime.toFixed(0)}</p>
-          </div>
-        </div>
-
-        {/* Live Telemetry Chips including Aave APY (Phase 4.5) */}
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <span className="px-2 py-0.5 rounded-md bg-white/5 text-zinc-200 data-value">
-            BTC {formatPriceUsd(market?.btc_price_usd)}
-          </span>
-          <span className="px-2 py-0.5 rounded-md bg-white/5 text-zinc-300 data-value">
-            200W SMA {formatPriceUsd(market?.btc_200w_sma)}
-          </span>
-          <span className="px-2 py-0.5 rounded-md bg-white/5 text-zinc-300 data-value">
-            F&amp;G {market?.fear_greed_index ?? '—'}
+        {/* Main Score Row: Wealthfolio hero score + colored Slovak zone pill */}
+        <div className="relative flex items-center gap-3 flex-wrap">
+          <span className="text-4xl font-semibold text-white tracking-tight data-value leading-none">
+            {cycle.sBtc.toFixed(1)}
           </span>
           <span
-            className={`px-2 py-0.5 rounded-md data-value font-semibold ${
-              leverage.highBorrowApyWarning
-                ? 'bg-red-500/20 text-red-200 border border-red-500/40'
-                : leverage.aaveUsdcBorrowApy !== null
-                  ? 'bg-emerald-500/15 text-emerald-300'
-                  : 'bg-white/5 text-zinc-400'
-            }`}
+            className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium ${ZONE_PILL_CLASSES[cycle.zone.tone]}`}
           >
-            {leverage.borrowApyBadgeSk}
+            {cycle.zone.titleSk}
           </span>
-          {market?.mstr_mnav !== null && market?.mstr_mnav !== undefined && (
-            <span className="px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-300 data-value">
-              MSTR mNAV {market.mstr_mnav.toFixed(2)}×
-            </span>
-          )}
         </div>
 
-        {/* NO_SELL_LOCK Shield */}
+        {/* NO_SELL_LOCK Refined Dark-Crimson Security Strip */}
         {cycle.noSellLock && (
-          <div className="rounded-xl bg-red-500/15 border border-red-500/40 p-2.5 flex items-start gap-2 text-xs text-red-200">
-            <Lock className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-            <span>{cycle.noSellLockReasonSk}</span>
+          <div className="relative rounded-xl bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-rose-200">
+            <Lock className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-semibold text-rose-200">NO_SELL_LOCK — Zákaz predaja BTC</p>
+              <p className="text-[11px] text-rose-200/75 leading-snug">{cycle.noSellLockReasonSk}</p>
+            </div>
           </div>
         )}
 
+        {/* 6-Segment Horizontal Thermometer Bar (0 to 100) + Glowing White Tick */}
+        <div className="relative space-y-2 pt-0.5">
+          <div className="relative py-1">
+            <div
+              data-testid="teplomer-bar"
+              className="grid grid-cols-6 gap-1 h-2.5 rounded-full overflow-hidden bg-[#111620] p-[1px]"
+            >
+              <div className="rounded-l-full bg-emerald-500/90" />
+              <div className="bg-green-500/85" />
+              <div className="bg-purple-500/85" />
+              <div className="bg-amber-400/90" />
+              <div className="bg-orange-500/90" />
+              <div className="rounded-r-full bg-rose-500/90" />
+            </div>
+            <div
+              aria-label={`Pozícia S_BTC ${cycle.sBtc.toFixed(1)}`}
+              style={{ left: `calc(${sBtcMarkerPct}% - 2px)` }}
+              className="absolute top-0 bottom-0 w-1 rounded-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.95)] ring-1 ring-[#07090D] pointer-events-none"
+            />
+          </div>
+          <div className="flex items-center justify-between text-[10px] text-zinc-500 font-medium">
+            <span>0 · Kapitulácia</span>
+            <span>50 · Normál</span>
+            <span>100 · Bublina</span>
+          </div>
+        </div>
+
+        {/* 3 Equal-Width Elevated Metric Tiles (zero truncation on 390px) */}
+        <div data-testid="teplomer-subscores" className="relative grid grid-cols-3 gap-1.5 sm:gap-2">
+          <div className="obsidian-tile px-1.5 sm:px-2.5 py-2.5 text-center">
+            <div className="text-[10px] sm:text-[11px] tracking-tight leading-tight text-zinc-400 whitespace-nowrap">
+              Valuácia (55 %)
+            </div>
+            <div className="text-base font-semibold text-white data-value mt-1">
+              {cycle.pValuation.toFixed(0)}
+            </div>
+          </div>
+          <div className="obsidian-tile px-1.5 sm:px-2.5 py-2.5 text-center">
+            <div className="text-[10px] sm:text-[11px] tracking-tight leading-tight text-zinc-400 whitespace-nowrap">
+              Momentum (35 %)
+            </div>
+            <div className="text-base font-semibold text-white data-value mt-1">
+              {cycle.pMomentum.toFixed(0)}
+            </div>
+          </div>
+          <div className="obsidian-tile px-1.5 sm:px-2.5 py-2.5 text-center">
+            <div className="text-[10px] sm:text-[11px] tracking-tight leading-tight text-zinc-400 whitespace-nowrap">
+              Čas (10 %)
+            </div>
+            <div className="text-base font-semibold text-white data-value mt-1">
+              {cycle.pTime.toFixed(0)}
+            </div>
+          </div>
+        </div>
+
         {/* 1-sentence cyclic instruction */}
-        <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3 space-y-1.5">
-          <p className="text-xs leading-relaxed text-zinc-100 font-medium">
+        <div className="obsidian-tile p-3.5 space-y-1.5">
+          <p className="text-xs leading-relaxed text-zinc-200 font-medium">
             {cycle.zone.instructionSk}
           </p>
           <p className="text-[11px] text-zinc-400">
@@ -288,37 +456,37 @@ export function AdvisorScreen({
 
         {/* WEEKLY VAULT DRIP ACTION IN USD */}
         <div
-          className={`rounded-xl border p-3 space-y-2 ${
+          className={`rounded-xl border p-3.5 space-y-2 ${
             drip.direction === 'DRIP_OUT'
-              ? 'bg-orange-500/10 border-orange-500/30'
+              ? 'bg-orange-500/10 border-orange-500/25'
               : drip.direction === 'DRIP_IN'
-                ? 'bg-emerald-500/10 border-emerald-500/30'
-                : 'bg-white/[0.03] border-white/10'
+                ? 'bg-emerald-500/10 border-emerald-500/25'
+                : 'bg-[#111620] border-white/[0.05]'
           }`}
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 space-y-0.5">
-              <p className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">
+              <p className="obsidian-kicker">
                 Týždenná akcia 80/20 Trezoru (ARB WBTC ↔ Munícia)
               </p>
-              <p className="text-xs font-semibold text-white">{drip.headlineSk}</p>
+              <p className="text-xs font-medium text-white">{drip.headlineSk}</p>
             </div>
             {drip.acceleratorBadgeSk && (
-              <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-300 border border-emerald-400/40">
+              <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                 {drip.acceleratorBadgeSk}
               </span>
             )}
             {drip.stopBadgeSk && (
-              <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40">
+              <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">
                 {drip.stopBadgeSk}
               </span>
             )}
           </div>
 
-          <p className="text-[11px] text-zinc-300 leading-relaxed">{drip.detailSk}</p>
+          <p className="text-[11px] text-zinc-400 leading-relaxed">{drip.detailSk}</p>
 
           {drip.deleverageCalloutSk && (
-            <div className="rounded-lg bg-amber-500/15 border border-amber-500/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200">
+            <div className="rounded-lg bg-amber-500/12 border border-amber-500/30 px-2.5 py-1.5 text-[11px] font-medium text-amber-200">
               {drip.deleverageCalloutSk}
             </div>
           )}
@@ -328,7 +496,7 @@ export function AdvisorScreen({
               type="button"
               disabled={busyAction === 'drip_out'}
               onClick={() => runAction('drip_out', () => onRecordVaultDripOut(drip.amountUsd))}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-orange-500 hover:bg-orange-400 text-black font-semibold text-xs disabled:opacity-50"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#05080A] font-semibold text-xs disabled:opacity-50 transition"
             >
               <ArrowUpRight className="w-4 h-4" />
               {busyAction === 'drip_out'
@@ -349,7 +517,7 @@ export function AdvisorScreen({
                   }),
                 )
               }
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs disabled:opacity-50"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#05080A] font-semibold text-xs disabled:opacity-50 transition"
             >
               <ArrowDownRight className="w-4 h-4" />
               {busyAction === 'drip_in'
@@ -360,22 +528,24 @@ export function AdvisorScreen({
         </div>
 
         {/* COMPACT RADAR DNA ROW */}
-        <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-2">
+        <div className="obsidian-tile p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <p className="text-[11px] font-semibold text-zinc-200">
+            <p className="text-[11px] font-medium text-zinc-300">
               Radar dna · {capitulation.anchorLabel}:{' '}
-              <span className="data-value text-white">{formatPriceUsd(capitulation.anchorPriceUsd)}</span>
+              <span className="data-value text-white font-semibold">
+                {formatPriceUsd(capitulation.anchorPriceUsd)}
+              </span>
             </p>
             <div className="flex items-center gap-1.5">
               <span
-                className={`text-[11px] font-semibold data-value ${
+                className={`text-[11px] font-medium data-value ${
                   capitulation.distancePct < 0 ? 'text-emerald-400' : 'text-zinc-300'
                 }`}
               >
                 Vzdialenosť: {formatPct(capitulation.distancePct, 1, true)}
               </span>
               {capitulation.acceleratorBadgeSk && (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                   {capitulation.acceleratorBadgeSk}
                 </span>
               )}
@@ -383,19 +553,19 @@ export function AdvisorScreen({
           </div>
 
           {capitulation.historicalLevels.length > 0 && (
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-3 gap-2">
               {capitulation.historicalLevels.map((lvl) => (
                 <div
                   key={lvl.dropPct}
-                  className={`rounded-lg px-2 py-1.5 border text-center ${
+                  className={`rounded-lg px-2 py-2 border text-center ${
                     lvl.reached
-                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
-                      : 'bg-black/40 border-white/10 text-zinc-300'
+                      ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-200'
+                      : 'bg-[#0B0F17] border-white/[0.06] text-zinc-300'
                   }`}
                 >
-                  <p className="text-[10px] text-zinc-400">{lvl.dropPct} %</p>
-                  <p className="text-xs font-bold data-value">{formatPriceUsd(lvl.priceUsd)}</p>
-                  <p className="text-[9px] text-zinc-500 truncate">
+                  <p className="text-[10px] text-zinc-400 data-value">{lvl.dropPct} %</p>
+                  <p className="text-xs font-semibold data-value mt-0.5">{formatPriceUsd(lvl.priceUsd)}</p>
+                  <p className="text-[9px] text-zinc-500 truncate mt-0.5">
                     {lvl.dropPct === -13 ? 'vzorec 2020' : lvl.dropPct === -20 ? 'vzorec 2022' : '2018–2019'}
                   </p>
                 </div>
@@ -405,31 +575,31 @@ export function AdvisorScreen({
         </div>
       </section>
 
-      {/* PHASE 4.6: COLLAPSIBLE EXPLOIT SENTINEL BAR */}
-      <section className="rounded-2xl bg-[#0B0D11] border border-white/10 overflow-hidden">
+      {/* 3A. COLLAPSIBLE EXPLOIT SENTINEL CARD */}
+      <section className="obsidian-card overflow-hidden">
         <button
           type="button"
           onClick={() => setSentinelOpen((v) => !v)}
-          className="w-full px-4 py-3 flex items-center justify-between gap-2 hover:bg-white/[0.02]"
+          className="w-full px-5 py-3.5 flex items-center justify-between gap-2 hover:bg-white/[0.02] transition"
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <ShieldCheck
               className={`w-4 h-4 shrink-0 ${
                 sentinelSummary.overallSeverity === 'CRITICAL'
-                  ? 'text-red-400'
+                  ? 'text-rose-400'
                   : sentinelSummary.overallSeverity === 'WARNING'
                     ? 'text-amber-400'
                     : 'text-emerald-400'
               }`}
             />
-            <span className="text-xs font-bold text-white truncate">Exploit Sentinel</span>
+            <span className="text-sm font-medium text-zinc-200 truncate">Exploit Sentinel</span>
             <span
-              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
                 sentinelSummary.overallSeverity === 'CRITICAL'
-                  ? 'bg-red-500/20 text-red-200 border-red-500/40'
+                  ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
                   : sentinelSummary.overallSeverity === 'WARNING'
-                    ? 'bg-amber-500/15 text-amber-200 border-amber-500/35'
-                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                    ? 'bg-amber-500/12 text-amber-300 border-amber-500/30'
+                    : 'bg-emerald-500/12 text-emerald-300 border-emerald-500/28'
               }`}
             >
               {sentinelSummary.alerts.length === 0
@@ -439,50 +609,48 @@ export function AdvisorScreen({
                   : sentinelSummary.overallSeverity}
             </span>
           </div>
-          <div className="flex items-center gap-1.5 text-[10px] text-zinc-400 shrink-0">
+          <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 data-value shrink-0">
             <span>{sentinelSummary.alerts.length}/6 kontrol</span>
             {sentinelOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </div>
         </button>
 
         {sentinelOpen && (
-          <div className="px-4 pb-3.5 pt-1 border-t border-white/10 space-y-2">
+          <div className="px-5 pb-4 pt-3 border-t border-white/[0.06] space-y-2">
             {sentinelSummary.alerts.length === 0 ? (
-              <p className="text-[11px] text-zinc-400">
-                Klikni na „Obnoviť“ v hlavičke pre načítanie TVL a peg kontrol cez DefiLlama.
+              <p className="text-xs text-zinc-400">
+                Klikni na „DÁTA OK / Obnoviť“ v hlavičke pre načítanie TVL a peg kontrol cez DefiLlama.
               </p>
             ) : (
               sentinelSummary.alerts.map((row) => (
                 <div
                   key={row.protocol_key}
-                  className="rounded-xl bg-white/[0.03] border border-white/10 px-3 py-2 flex items-start justify-between gap-2 text-xs"
+                  className="obsidian-tile px-3.5 py-2.5 flex items-start justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2">
                       <span
                         className={`w-2 h-2 rounded-full shrink-0 ${
                           row.severity === 'CRITICAL'
-                            ? 'bg-red-400'
+                            ? 'bg-rose-400'
                             : row.severity === 'WARNING'
                               ? 'bg-amber-400'
                               : 'bg-emerald-400'
                         }`}
                       />
-                      <span className="font-semibold text-white">{row.protocol_label}</span>
+                      <span className="font-medium text-white">{row.protocol_label}</span>
                     </div>
-                    <p className="text-[10px] text-zinc-400 mt-0.5">{row.message}</p>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">{row.message}</p>
                   </div>
-                  <div className="text-right shrink-0 data-value text-[10px] text-zinc-300">
-                    {row.tvl_usd !== null && (
-                      <p>${(row.tvl_usd / 1e9).toFixed(2)}B</p>
-                    )}
+                  <div className="text-right shrink-0 data-value text-[11px] text-zinc-300">
+                    {row.tvl_usd !== null && <p>${(row.tvl_usd / 1e9).toFixed(2)}B</p>}
                     {row.tvl_change_24h_pct !== null && (
                       <p className={row.tvl_change_24h_pct < -10 ? 'text-amber-300' : 'text-zinc-400'}>
                         24h: {formatPct(row.tvl_change_24h_pct, 1, true)}
                       </p>
                     )}
                     {row.peg_deviation_pct !== null && (
-                      <p className={Math.abs(row.peg_deviation_pct) > 0.75 ? 'text-amber-300' : 'text-emerald-300'}>
+                      <p className={Math.abs(row.peg_deviation_pct) > 0.75 ? 'text-amber-300' : 'text-emerald-400'}>
                         Peg: {formatPct(row.peg_deviation_pct, 2, true)}
                       </p>
                     )}
@@ -494,35 +662,38 @@ export function AdvisorScreen({
         )}
       </section>
 
-      {/* PHASE 4.8: COLLAPSIBLE READ-ONLY AI TÝŽDENNÝ BRÍFING CARD */}
-      <section className="rounded-2xl bg-[#0B0D11] border border-white/10 overflow-hidden">
-        <div className="px-4 py-3 flex items-center justify-between gap-2">
+      {/* 3B. COLLAPSIBLE AI TÝŽDENNÝ BRÍFING CARD */}
+      <section data-testid="ai-briefing-card" className="obsidian-card overflow-hidden">
+        <div className="p-5 space-y-3.5">
+          {/* Header Row: Green brain icon + bold title + chevron + right-aligned quota & Macro Shield badges */}
           <button
             type="button"
             onClick={() => setBriefingOpen((v) => !v)}
-            className="flex items-center gap-2 min-w-0 text-left flex-1"
+            className="w-full flex items-center justify-between gap-2 text-left"
           >
-            <Brain className="w-4 h-4 text-purple-400 shrink-0" />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-xs font-bold text-white">AI Týždenný Brífing</span>
-                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-white/10 text-zinc-300 data-value">
-                  Zostáva {briefingQuota.remaining}/{briefingQuota.limit} dnes
-                </span>
-                {activeMacroShield && (
-                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/50">
-                    MAKRO SHIELD
-                  </span>
-                )}
-              </div>
+            <div className="flex items-center gap-2 min-w-0">
+              <Brain className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="text-sm font-semibold text-white truncate">AI Týždenný Brífing</span>
+              {briefingOpen ? (
+                <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+              )}
             </div>
-            {briefingOpen ? (
-              <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
-            )}
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {activeMacroShield && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/12 text-amber-300 border border-amber-500/35">
+                  MAKRO SHIELD
+                </span>
+              )}
+              <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-[#111620] border border-white/[0.08] text-zinc-300 data-value whitespace-nowrap">
+                Zostáva {briefingQuota.remaining}/{briefingQuota.limit} dnes
+              </span>
+            </div>
           </button>
 
+          {/* Primary CTA Button: Full-width bright emerald button */}
           <button
             type="button"
             disabled={generatingBriefing || !briefingQuota.allowed}
@@ -530,44 +701,45 @@ export function AdvisorScreen({
               setBriefingOpen(true);
               await onGenerateBriefing();
             }}
-            className="shrink-0 px-2.5 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/40 text-[11px] font-semibold text-purple-100 disabled:opacity-40"
+            className="w-full inline-flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-[#05080A] font-semibold text-xs rounded-xl py-3 px-4 transition shadow-[0_8px_24px_-10px_rgba(16,185,129,0.6)] disabled:opacity-40"
           >
-            {generatingBriefing ? 'Generujem…' : 'Vygenerovať AI Brífing'}
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span>{generatingBriefing ? 'Generujem AI Brífing…' : 'Vygenerovať AI Brífing'}</span>
           </button>
         </div>
 
         {briefingOpen && (
-          <div className="px-4 pb-4 pt-2 border-t border-white/10 space-y-3 text-xs">
+          <div className="px-5 pb-5 pt-3 border-t border-white/[0.06] space-y-3 text-xs">
             {briefingError && (
-              <div className="rounded-xl bg-red-500/15 border border-red-500/35 p-2.5 text-red-200">
+              <div className="rounded-xl bg-rose-500/12 border border-rose-500/30 p-3 text-rose-200">
                 {briefingError}
               </div>
             )}
 
             {briefingUnconfigured && (
-              <div className="rounded-xl bg-sky-500/15 border border-sky-500/35 p-3 text-[11px] text-sky-100 leading-relaxed">
-                AI Brífing čaká na nastavenie <code className="text-sky-200 font-semibold">AI_API_KEY</code> v Supabase Secrets (podporuje Venice AI, Gemini aj OpenRouter). Deterministický Makro Shield a sanitizované správy sú aktívne.
+              <div className="rounded-xl bg-sky-400/10 border border-sky-400/25 p-3 text-[11px] text-sky-200 leading-relaxed">
+                AI Brífing čaká na nastavenie <code className="text-sky-300 font-semibold">AI_API_KEY</code> v Supabase Secrets (podporuje Venice AI, Gemini aj OpenRouter). Deterministický Makro Shield a sanitizované správy sú aktívne.
               </div>
             )}
 
             {activeMacroShield && (
-              <div className="rounded-xl bg-amber-500/15 border border-amber-400/50 p-3 space-y-1">
-                <p className="text-xs font-extrabold text-amber-200">MAKRO SHIELD AKTÍVNY</p>
+              <div className="rounded-xl bg-amber-500/12 border border-amber-500/35 p-3 space-y-1">
+                <p className="text-xs font-semibold text-amber-300">MAKRO SHIELD AKTÍVNY</p>
                 <p className="text-[11px] text-amber-100">
                   Katalyzátory: {activeMacroReasons.join(', ')}
                 </p>
-                <p className="text-[11px] text-amber-100/90">
-                  Odporúčanie: Pri zvýšenej makro volatilite zváž opatrnosť pri veľkých Market nákupoch a uprednostni 7D Limitné príkazy.
+                <p className="text-[11px] text-amber-100/80">
+                  Odporúčanie: Pri zvýšenej makro volatilite uprednostni 7D Limitné príkazy pred veľkými Market nákupmi.
                 </p>
               </div>
             )}
 
             {activeSanitizedHeadlines.length > 0 && (
-              <div className="rounded-xl bg-white/[0.03] border border-white/10 p-2.5 space-y-1.5">
+              <div className="obsidian-tile p-3 space-y-1.5">
                 <button
                   type="button"
                   onClick={() => setHeadlinesOpen((v) => !v)}
-                  className="w-full flex items-center justify-between text-[11px] font-semibold text-zinc-200"
+                  className="w-full flex items-center justify-between text-[11px] font-medium text-zinc-200"
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <Newspaper className="w-3.5 h-3.5 text-zinc-400" />
@@ -576,7 +748,7 @@ export function AdvisorScreen({
                   {headlinesOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
                 {headlinesOpen && (
-                  <ul className="space-y-1 pt-1 border-t border-white/5 text-[11px] text-zinc-300">
+                  <ul className="space-y-1.5 pt-2 border-t border-white/[0.05] text-[11px] text-zinc-300">
                     {activeSanitizedHeadlines.map((h, idx) => (
                       <li key={idx} className="leading-snug">
                         <span className="text-zinc-500">[{h.source}]</span> {h.title}
@@ -589,15 +761,15 @@ export function AdvisorScreen({
 
             {latestBriefing ? (
               <div className="space-y-3">
-                <p className="text-[10px] text-zinc-400">
+                <p className="text-[10px] text-zinc-500 data-value">
                   Posledný brífing: {formatDateSk(latestBriefing.created_at)} · Model:{' '}
-                  <span className="text-zinc-200">{latestBriefing.provider_model}</span>
+                  <span className="text-zinc-300">{latestBriefing.provider_model}</span>
                 </p>
 
                 {latestBriefing.summary_bullets.length > 0 && (
-                  <div className="space-y-1">
-                    <p className="text-[11px] font-bold text-emerald-300">Zhrnutie (Read-Only analýza)</p>
-                    <ul className="space-y-1 text-[11px] text-zinc-200 list-disc pl-4">
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold text-emerald-400">Zhrnutie (Read-Only analýza)</p>
+                    <ul className="space-y-1 text-[11px] text-zinc-200 list-disc pl-4 leading-relaxed">
                       {latestBriefing.summary_bullets.map((b, i) => (
                         <li key={i}>{b}</li>
                       ))}
@@ -606,9 +778,9 @@ export function AdvisorScreen({
                 )}
 
                 {latestBriefing.risk_warnings.length > 0 && (
-                  <div className="space-y-1">
-                    <p className="text-[11px] font-bold text-amber-300">Bezpečnostné upozornenia</p>
-                    <ul className="space-y-1 text-[11px] text-amber-100 list-disc pl-4">
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold text-amber-400">Bezpečnostné upozornenia</p>
+                    <ul className="space-y-1 text-[11px] text-amber-100/90 list-disc pl-4 leading-relaxed">
                       {latestBriefing.risk_warnings.map((w, i) => (
                         <li key={i}>{w}</li>
                       ))}
@@ -617,9 +789,9 @@ export function AdvisorScreen({
                 )}
 
                 {latestBriefing.action_checklist.length > 0 && (
-                  <div className="space-y-1">
-                    <p className="text-[11px] font-bold text-sky-300">Prednákupný checklist</p>
-                    <ul className="space-y-1 text-[11px] text-zinc-200 list-decimal pl-4">
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold text-sky-400">Prednákupný checklist</p>
+                    <ul className="space-y-1 text-[11px] text-zinc-200 list-decimal pl-4 leading-relaxed">
                       {latestBriefing.action_checklist.map((c, i) => (
                         <li key={i}>{c}</li>
                       ))}
@@ -638,20 +810,22 @@ export function AdvisorScreen({
         )}
       </section>
 
-      {/* CARD 2: SINGLE NUMERIC WEEKLY INPUT (ZERO SLIDERS!) + BRAKE/BOOST */}
-      <section className="rounded-2xl bg-[#0B0D11] border border-white/10 p-4 space-y-3">
+      {/* 4. SINGLE NUMERIC WEEKLY INPUT (ZERO SLIDERS!) + BRAKE/BOOST */}
+      <section className="obsidian-card p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
-          <label htmlFor="weekly-dca-input" className="text-xs font-semibold text-white">
+          <label htmlFor="weekly-dca-input" className="text-sm font-medium text-zinc-200">
             Vklad na tento týždeň ($)
           </label>
-          <span className="text-[11px] text-zinc-400 data-value">
+          <span className="text-xs text-zinc-400 data-value">
             Rezerva: <strong className="text-sky-300">{formatUsd(systemState.cash_reserve_usd, 0)}</strong>
           </span>
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <div className="relative">
-            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 font-semibold">$</span>
+            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500 font-medium data-value">
+              $
+            </span>
             <input
               id="weekly-dca-input"
               type="number"
@@ -661,19 +835,19 @@ export function AdvisorScreen({
               value={budgetText}
               onChange={(e) => handleBudgetInput(e.target.value)}
               placeholder="200"
-              className="w-full rounded-xl bg-white/5 border border-white/15 pl-7 pr-3 py-2.5 text-lg font-bold text-white data-value focus:outline-none focus:border-emerald-400"
+              className="w-full rounded-xl bg-[#111620] border border-white/[0.08] pl-8 pr-4 py-3 text-xl font-semibold text-white data-value focus:outline-none focus:border-emerald-500/60 transition"
             />
           </div>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-4 gap-2">
             {[100, 200, 350, 500].map((preset) => (
               <button
                 key={preset}
                 type="button"
                 onClick={() => applyPresetBudget(preset)}
-                className={`py-1.5 rounded-lg text-xs font-semibold data-value border transition ${
+                className={`py-2 rounded-xl text-xs font-medium data-value border transition ${
                   weeklyBudgetUsd === preset
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                    : 'bg-white/5 text-zinc-300 border-white/10 hover:bg-white/10'
+                    ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
+                    : 'bg-[#111620] text-zinc-400 border-white/[0.06] hover:text-zinc-200 hover:border-white/[0.12]'
                 }`}
               >
                 ${preset}
@@ -682,13 +856,13 @@ export function AdvisorScreen({
           </div>
         </div>
 
-        <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3 space-y-2">
+        <div className="obsidian-tile p-3.5 space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-300">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
               <Sparkles className="w-3.5 h-3.5" />
               {execution.modeLabelSk}
             </span>
-            <span className="text-xs font-bold text-white data-value">
+            <span className="text-xs font-semibold text-white data-value">
               Na nákup: {formatUsd(execution.effectiveDeployUsd, 2)}
             </span>
           </div>
@@ -699,7 +873,7 @@ export function AdvisorScreen({
               type="button"
               disabled={busyAction === 'save_reserve'}
               onClick={() => runAction('save_reserve', () => onSaveBrakeToReserve(execution.savedToReserveUsd))}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-200 text-xs font-semibold"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-sky-400/12 hover:bg-sky-400/20 border border-sky-400/30 text-sky-300 text-xs font-medium transition"
             >
               <PiggyBank className="w-4 h-4" />
               {busyAction === 'save_reserve'
@@ -708,61 +882,111 @@ export function AdvisorScreen({
             </button>
           )}
         </div>
-
-        {/* Multi-Network Transfer Split (Arbitrum, Solana, HyperCore / HyperEVM, NEAR) */}
-        {execution.networkTotals.length > 0 && (
-          <div className="grid grid-cols-2 gap-2">
-            {execution.networkTotals.map((net) => (
-              <div
-                key={net.network}
-                className={`rounded-xl border p-2.5 ${
-                  net.network === 'ARBITRUM'
-                    ? 'bg-sky-500/10 border-sky-500/25'
-                    : net.network === 'SOLANA'
-                      ? 'bg-purple-500/10 border-purple-500/25'
-                      : net.network === 'HYPEREVM'
-                        ? 'bg-emerald-500/10 border-emerald-500/25'
-                        : 'bg-amber-500/10 border-amber-500/25'
-                }`}
-              >
-                <p className="text-[10px] uppercase tracking-wider text-zinc-300 font-semibold truncate">
-                  {net.labelSk}
-                </p>
-                <p className="text-base font-bold text-white data-value">{formatUsd(net.totalUsd, 2)}</p>
-                <p className="text-[10px] text-zinc-400 truncate">{net.venueSk}</p>
-              </div>
-            ))}
-          </div>
-        )}
       </section>
 
-      {/* CARD 3: WEEKLY EXECUTION ORDERS (TOP-N) */}
-      <section className="rounded-2xl bg-[#0B0D11] border border-white/10 p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
+      {/* 5. INSTITUTIONAL WEEKLY EXECUTION TICKETS (Týždenné nákupné príkazy) */}
+      <section className="obsidian-card p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h2 className="text-sm font-medium text-zinc-200 flex items-center gap-2">
             <Wallet className="w-4 h-4 text-emerald-400" />
             Týždenné nákupné príkazy
           </h2>
           {scoring.coreBtcFloorEnforced && (
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+            <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-amber-500/12 text-amber-300 border border-amber-500/28">
               100 % Core BTC podlaha
             </span>
           )}
         </div>
 
+        {/* Clean Segmented Network Tabs (Všetky / Arbitrum One / Solana) with exact USD totals */}
+        {!execution.sanityBlocked && !execution.belowMinimumBudget && execution.orders.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-[#111620] border border-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => setNetworkTab('ALL')}
+              className={`flex-1 min-w-[90px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition ${
+                networkTab === 'ALL'
+                  ? 'bg-emerald-500/12 text-emerald-300 border border-emerald-500/28'
+                  : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+              }`}
+            >
+              <span>Všetky</span>
+              <span className="data-value text-[11px] opacity-90">
+                {formatUsd(execution.effectiveDeployUsd, 0)}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setNetworkTab('ARBITRUM')}
+              className={`flex-1 min-w-[115px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition ${
+                networkTab === 'ARBITRUM'
+                  ? 'bg-sky-400/12 text-sky-300 border border-sky-400/30'
+                  : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+              }`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
+              <span>Arbitrum One</span>
+              <span className="data-value text-[11px] opacity-90">
+                {formatUsd(networkTotalsMap.ARBITRUM, 0)}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setNetworkTab('SOLANA')}
+              className={`flex-1 min-w-[100px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition ${
+                networkTab === 'SOLANA'
+                  ? 'bg-purple-500/15 text-purple-300 border border-purple-400/30'
+                  : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+              }`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-purple-400 shrink-0" />
+              <span>Solana</span>
+              <span className="data-value text-[11px] opacity-90">
+                {formatUsd(networkTotalsMap.SOLANA, 0)}
+              </span>
+            </button>
+
+            {extraActiveNetworks.map((net) => (
+              <button
+                key={net}
+                type="button"
+                onClick={() => setNetworkTab(net)}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition ${
+                  networkTab === net
+                    ? 'bg-amber-500/12 text-amber-300 border border-amber-500/30'
+                    : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                }`}
+              >
+                <span>{net === 'HYPEREVM' ? 'HyperEVM' : 'NEAR'}</span>
+                <span className="data-value text-[11px] opacity-90">
+                  {formatUsd(networkTotalsMap[net], 0)}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
         {execution.sanityBlocked ? (
-          <div className="rounded-xl bg-red-500/10 border border-red-500/30 p-3 text-xs text-red-200 flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 shrink-0" />
+          <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3.5 text-xs text-rose-200 flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 shrink-0 text-rose-400" />
             <span>Výpočet príkazov je pozastavený — najprv over živé trhové dáta.</span>
           </div>
         ) : execution.belowMinimumBudget || execution.orders.length === 0 ? (
-          <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 text-xs text-zinc-300">
+          <div className="obsidian-tile p-3.5 text-xs text-zinc-400">
             {execution.droppedAssetsSk[0] ?? 'Zadaj týždenný vklad aspoň $15 pre výpočet príkazov.'}
           </div>
+        ) : visibleOrders.length === 0 ? (
+          <div className="obsidian-tile p-4 text-xs text-zinc-400 text-center">
+            Pre zvolenú sieť tento týždeň nie sú naplánované žiadne nákupné príkazy.
+          </div>
         ) : (
-          <div className="space-y-2.5">
-            {execution.orders.map((order) => {
+          <div className="space-y-3">
+            {visibleOrders.map((order) => {
               const limitKey = `limit-${order.asset.symbol}`;
+              const effNet: NetworkId = order.redirectedToSusds ? 'ARBITRUM' : order.asset.network;
+              const priceDecimals = order.limitPriceUsd && order.limitPriceUsd >= 100 ? 2 : 4;
               const btcSplit =
                 order.asset.symbol === 'BTC' && !order.redirectedToSusds
                   ? computeBtcBuySplit({
@@ -774,140 +998,171 @@ export function AdvisorScreen({
                   : null;
 
               return (
-                <div
+                <article
                   key={order.asset.symbol}
-                  className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-2.5"
+                  className="rounded-2xl bg-[#111620] border border-white/[0.06] p-4 space-y-3.5"
                 >
+                  {/* Ticket Header: Left symbol + network pill + category; Right bold total USD */}
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                    <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-sm font-bold text-white">
+                        <span className="text-base font-semibold text-white tracking-tight">
                           {order.redirectedToSusds ? 'sUSDS (z BTC)' : order.asset.symbol}
                         </span>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-300">
-                          {order.redirectedToSusds ? 'ARBITRUM' : order.asset.network}
-                        </span>
-                        <span className="text-[10px] text-zinc-400">
-                          {order.asset.executionTicker} · {order.asset.dexVenue}
+                        <NetworkBadge network={effNet} />
+                        <span className="text-[10px] font-medium uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/[0.06] text-zinc-400">
+                          {order.asset.category}
                         </span>
                       </div>
-                      <p className="text-[11px] text-zinc-400 mt-0.5">{order.limitNoteSk}</p>
+                      <p className="text-[11px] text-zinc-500">
+                        {order.asset.executionTicker} · {order.asset.dexVenue} · {order.limitNoteSk}
+                      </p>
                     </div>
 
-                    <div className="flex items-start gap-2 shrink-0">
-                      <div className="text-right">
-                        <p className="text-base font-extrabold text-emerald-300 data-value">
-                          {formatUsd(order.totalUsd, 2)}
-                        </p>
-                        <p className="text-[10px] text-zinc-400 data-value">
-                          Váha {order.normalizedWeightPct.toFixed(1)} %
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label={`Kopírovať príkaz ${order.asset.symbol}`}
-                        onClick={() => {
-                          const displayTicker = order.redirectedToSusds ? 'sUSDS' : order.asset.executionTicker;
-                          const limitPart =
-                            order.limitUsd > 0 && order.limitPriceUsd
-                              ? ` | 7D Limit: $${order.limitUsd.toFixed(2)} @ $${order.limitPriceUsd.toFixed(order.limitPriceUsd >= 100 ? 2 : 4)}`
-                              : '';
-                          const copyLine = `${displayTicker} (${order.asset.network} · ${order.asset.dexVenue}): Spolu $${order.totalUsd.toFixed(2)} | Market: $${order.marketUsd.toFixed(2)}${limitPart}`;
-                          void handleCopyOrder(order.asset.symbol, copyLine);
-                        }}
-                        className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 hover:text-white"
-                      >
-                        {copiedSymbol === order.asset.symbol ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
+                    <div className="text-right shrink-0">
+                      <p className="text-lg font-semibold text-white data-value leading-tight">
+                        {formatUsd(order.totalUsd, 2)}
+                      </p>
+                      <p className="text-[10px] text-zinc-400 data-value mt-0.5">
+                        Váha {order.normalizedWeightPct.toFixed(1)} %
+                      </p>
                     </div>
                   </div>
 
-                  {/* Phase 4.5: 1-line dynamic 67/33 BTC splitter hint */}
+                  {/* Dynamic 67/33 BTC Custody Splitter Hint */}
                   {btcSplit && (
-                    <div className="rounded-lg bg-sky-500/10 border border-sky-500/25 px-2.5 py-1.5 text-[11px] text-sky-200 data-value">
-                      Cieľ 67/33: <strong>{formatUsd(btcSplit.coldUsd, 0)} Cold Storage</strong> ·{' '}
-                      <strong>{formatUsd(btcSplit.aaveWbtcUsd, 0)} Aave WBTC</strong>
+                    <div className="rounded-xl bg-sky-400/[0.08] border border-sky-400/20 px-3 py-2 flex items-center justify-between gap-2 flex-wrap text-[11px] text-sky-200">
+                      <span className="data-value">
+                        Cieľ 67/33: <strong>{formatUsd(btcSplit.coldUsd, 0)} Cold</strong> ·{' '}
+                        <strong>{formatUsd(btcSplit.aaveWbtcUsd, 0)} Aave WBTC</strong>
+                      </span>
+                      {btcSplit.aaveWbtcUsd > 0 && (
+                        <CopyPill
+                          valueToCopy={formatDotDecimal(btcSplit.aaveWbtcUsd, 2)}
+                          label="Kopírovať Aave"
+                        />
+                      )}
                     </div>
                   )}
 
                   {order.nasdaqWaiting && (
-                    <div className="rounded-lg bg-amber-500/15 border border-amber-500/35 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 shrink-0" />
-                      ČAKÁ NA OTVORENIE NASDAQ/NYSE (15:30 – 22:00 CET)
+                    <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] font-medium text-amber-200 flex items-center gap-2">
+                      <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>ČAKÁ NA OTVORENIE NASDAQ/NYSE (15:30 – 22:00 CET)</span>
                     </div>
                   )}
 
-                  {/* Market vs 7D Limit Split Actions */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenMarketBuy({
-                          symbol: order.executionSymbol,
-                          suggestedUsd: order.marketUsd,
-                          spotPriceUsd: order.redirectedToSusds
-                            ? (market?.payload?.assets?.sUSDS?.price_usd ?? 1)
-                            : order.spotPriceUsd,
-                          deductFromReserveUsd:
-                            execution.boostFromReserveUsd > 0
-                              ? Number(
-                                  (
-                                    (execution.boostFromReserveUsd * order.normalizedWeightPct) /
-                                    100
-                                  ).toFixed(2),
-                                )
-                              : 0,
-                          coldAllocationUsd: btcSplit ? btcSplit.coldUsd : undefined,
-                          aaveAllocationUsd: btcSplit ? btcSplit.aaveWbtcUsd : undefined,
-                          note: order.redirectedToSusds
-                            ? 'Presmerovaný Core BTC → sUSDS (S_BTC ≥ 72)'
-                            : `Market nákup (${order.asset.dexVenue})`,
-                        })
-                      }
-                      className="inline-flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs text-emerald-200 font-semibold"
-                    >
-                      <span className="inline-flex items-center gap-1 truncate">
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">
-                          {order.redirectedToSusds ? 'Zapísať do sUSDS (Trezor)' : 'Zapísať Market'}
-                        </span>
-                      </span>
-                      <span className="data-value shrink-0">{formatUsd(order.marketUsd, 2)}</span>
-                    </button>
+                  {/* Body: Institutional 2-Column Split — Market vs 7D Limit */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {/* Column 1: Market Execution */}
+                    <div className="rounded-xl bg-[#0B0F17] border border-white/[0.06] p-3 flex flex-col justify-between gap-2.5">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="obsidian-kicker text-emerald-400/90">Market</span>
+                          <span className="text-sm font-semibold text-white data-value">
+                            {formatUsd(order.marketUsd, 2)}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <CopyPill
+                            valueToCopy={formatDotDecimal(order.marketUsd, 2)}
+                            label="Kopírovať sumu"
+                          />
+                        </div>
+                      </div>
 
-                    {order.limitUsd > 0 && order.limitPriceUsd ? (
                       <button
                         type="button"
-                        disabled={busyAction === limitKey}
                         onClick={() =>
-                          runAction(limitKey, () =>
-                            onCreateLimitOrder({
-                              symbol: order.executionSymbol,
-                              targetPriceUsd: order.limitPriceUsd!,
-                              orderUsd: order.limitUsd,
-                            }),
-                          )
+                          onOpenMarketBuy({
+                            symbol: order.executionSymbol,
+                            suggestedUsd: order.marketUsd,
+                            spotPriceUsd: order.redirectedToSusds
+                              ? (market?.payload?.assets?.sUSDS?.price_usd ?? 1)
+                              : order.spotPriceUsd,
+                            deductFromReserveUsd:
+                              execution.boostFromReserveUsd > 0
+                                ? Number(
+                                    (
+                                      (execution.boostFromReserveUsd * order.normalizedWeightPct) /
+                                      100
+                                    ).toFixed(2),
+                                  )
+                                : 0,
+                            coldAllocationUsd: btcSplit ? btcSplit.coldUsd : undefined,
+                            aaveAllocationUsd: btcSplit ? btcSplit.aaveWbtcUsd : undefined,
+                            note: order.redirectedToSusds
+                              ? 'Presmerovaný Core BTC → sUSDS (S_BTC ≥ 72)'
+                              : `Market nákup (${order.asset.dexVenue})`,
+                          })
                         }
-                        className="inline-flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-xs text-sky-200 font-semibold disabled:opacity-50"
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#05080A] text-xs font-semibold transition"
                       >
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">
-                          {busyAction === limitKey
-                            ? 'Zakladám…'
-                            : `Založiť 7D Limit @ ${formatPriceUsd(order.limitPriceUsd)}`}
+                          {order.redirectedToSusds ? 'Zapísať do sUSDS' : 'Zapísať'}
                         </span>
-                        <span className="data-value shrink-0">{formatUsd(order.limitUsd, 2)}</span>
                       </button>
-                    ) : (
-                      <div className="px-3 py-2 rounded-xl bg-white/[0.02] border border-white/5 text-[11px] text-zinc-500 flex items-center justify-center">
-                        Bez limitného príkazu (100 % Market)
-                      </div>
-                    )}
+                    </div>
+
+                    {/* Column 2: 7D Limit Execution */}
+                    <div className="rounded-xl bg-[#0B0F17] border border-white/[0.06] p-3 flex flex-col justify-between gap-2.5">
+                      {order.limitUsd > 0 && order.limitPriceUsd ? (
+                        <>
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="obsidian-kicker text-amber-400/90">7D Limit</span>
+                              <span className="text-sm font-semibold text-white data-value">
+                                {formatUsd(order.limitUsd, 2)}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-zinc-400 data-value">
+                              Cieľová cena:{' '}
+                              <strong className="text-zinc-100">
+                                {formatPriceUsd(order.limitPriceUsd)}
+                              </strong>
+                            </p>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <CopyPill
+                                valueToCopy={formatDotDecimal(order.limitUsd, 2)}
+                                label="Kopírovať sumu"
+                              />
+                              <CopyPill
+                                valueToCopy={formatDotDecimal(order.limitPriceUsd, priceDecimals)}
+                                label="Kopírovať cenu"
+                              />
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={busyAction === limitKey}
+                            onClick={() =>
+                              runAction(limitKey, () =>
+                                onCreateLimitOrder({
+                                  symbol: order.executionSymbol,
+                                  targetPriceUsd: order.limitPriceUsd!,
+                                  orderUsd: order.limitUsd,
+                                }),
+                              )
+                            }
+                            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-semibold transition disabled:opacity-50"
+                          >
+                            <Clock className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">
+                              {busyAction === limitKey ? 'Zakladám…' : 'Založiť 7D Limit'}
+                            </span>
+                          </button>
+                        </>
+                      ) : (
+                        <div className="h-full flex flex-col items-center justify-center text-center py-4 gap-1">
+                          <span className="obsidian-kicker text-zinc-500">7D Limit</span>
+                          <p className="text-[11px] text-zinc-500">100 % Market realizácia</p>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
+                </article>
               );
             })}
 
@@ -920,19 +1175,19 @@ export function AdvisorScreen({
         )}
 
         {/* Expandable Dynamic Scoring Overview */}
-        <div className="pt-2 border-t border-white/10">
+        <div className="pt-3 border-t border-white/[0.06]">
           <button
             type="button"
             onClick={() => setShowAllScores((v) => !v)}
-            className="w-full flex items-center justify-between text-xs font-medium text-zinc-300 hover:text-white py-1"
+            className="w-full flex items-center justify-between text-xs font-medium text-zinc-400 hover:text-zinc-100 py-1 transition"
           >
             <span>Dynamické skóre a brány (aktívnych {scoring.assets.length} DCA aktív)</span>
             {showAllScores ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </button>
 
           {showAllScores && (
-            <div className="mt-2.5 space-y-2">
-              <p className="text-[11px] text-purple-300 bg-purple-500/10 border border-purple-500/25 rounded-lg px-2.5 py-1.5">
+            <div className="mt-3 space-y-2">
+              <p className="text-[11px] text-purple-300 bg-purple-500/10 border border-purple-400/25 rounded-xl px-3 py-2">
                 MSTRx pravidlo: {scoring.mstrCarveRuleSk}
               </p>
               {scoring.assets.map((row) => {
@@ -940,30 +1195,31 @@ export function AdvisorScreen({
                 return (
                   <div
                     key={row.asset.symbol}
-                    className="rounded-xl bg-black/40 border border-white/10 p-2.5 text-xs space-y-1"
+                    className="obsidian-tile p-3 text-xs space-y-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-bold text-white">{row.asset.symbol}</span>
+                        <span className="font-semibold text-white">{row.asset.symbol}</span>
+                        <NetworkBadge network={row.asset.network} />
                         <span className="text-[10px] text-zinc-500">{row.asset.category}</span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0 data-value">
                         <span className="text-zinc-300">{formatPriceUsd(m?.price_usd)}</span>
                         <span
-                          className={`font-bold ${
-                            row.dynamicWeightPct > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                          className={`font-semibold ${
+                            row.dynamicWeightPct > 0 ? 'text-emerald-400' : 'text-zinc-500'
                           }`}
                         >
                           {row.dynamicWeightPct.toFixed(1)} %
                         </span>
                       </div>
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                    <div className="flex items-center justify-between text-[10px] text-zinc-400 data-value">
                       <span>
                         Skóre: {row.rawScore.toFixed(0)} · Podiel: {row.currentSharePct.toFixed(1)} %
                         {row.asset.portfolioCapPct ? ` / ${row.asset.portfolioCapPct} %` : ''}
                       </span>
-                      <span className="data-value">7D: {formatPct(m?.change_7d_pct, 1, true)}</span>
+                      <span>7D: {formatPct(m?.change_7d_pct, 1, true)}</span>
                     </div>
                     {row.blockedReasonSk && (
                       <p className="text-[10px] text-amber-300">{row.blockedReasonSk}</p>

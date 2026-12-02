@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import {
   Activity,
   Briefcase,
   ClipboardList,
   Loader2,
   LogOut,
+  Menu,
   RefreshCw,
   Settings2,
   Vault,
@@ -13,6 +14,8 @@ import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
 import { useAdvisorState } from '@/hooks/useAdvisorState';
 import type { AdvisorSymbol, AdvisorTransaction } from '@/lib/advisorAssets';
+import { getMarketCacheTimestamp } from '@/lib/advisorMarketSync';
+import { AdvisorSidebar, type WorkspaceTab } from '@/components/advisor/AdvisorSidebar';
 import { AdvisorScreen } from '@/components/advisor/AdvisorScreen';
 import { PortfolioScreen } from '@/components/advisor/PortfolioScreen';
 import { VaultScreen } from '@/components/advisor/VaultScreen';
@@ -26,12 +29,16 @@ import { ManualTokenEntryModal } from '@/components/advisor/ManualTokenEntryModa
 import { PortfolioImportModal } from '@/components/advisor/PortfolioImportModal';
 import { formatDateSk } from '@/components/advisor/formatters';
 
-type AdvisorTab = 'advisor' | 'portfolio' | 'vault' | 'journal';
+const IsolatedAgentPage = lazy(() =>
+  import('@/pages/AgentPage').then((m) => ({ default: m.AgentPage })),
+);
 
 export default function Index() {
   const { signOut } = useAuth();
   const advisor = useAdvisorState();
-  const [activeTab, setActiveTab] = useState<AdvisorTab>('advisor');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('advisor');
+  const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
+  const [sidebarDesktopCollapsed, setSidebarDesktopCollapsed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [manualEntryOpen, setManualEntryOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -43,6 +50,14 @@ export default function Index() {
   const openLimitsCount = advisor.limitOrders.filter((l) => l.status === 'OPEN').length;
   const expiredLimitsCount = advisor.expiredOpenLimitsCount;
   const bridgeReady = advisor.vault.solanaBridge.ready;
+  const marketTs = getMarketCacheTimestamp(advisor.marketCache);
+  const marketAgeHours = marketTs !== null ? (Date.now() - marketTs) / 3600000 : Infinity;
+  const dataFreshnessStatus: 'OK' | 'OLDER' | 'STALE' =
+    !advisor.marketCache?.btc_price_usd || marketAgeHours > 24
+      ? 'STALE'
+      : marketAgeHours > 6
+        ? 'OLDER'
+        : 'OK';
   const dataIsFresh =
     Boolean(advisor.marketCache?.btc_price_usd) &&
     !advisor.isStale &&
@@ -66,84 +81,144 @@ export default function Index() {
     }
   };
 
+  const activeScreenTitle: Record<WorkspaceTab, string> = {
+    advisor: 'Advisor',
+    portfolio: 'Portfólio',
+    vault: 'Trezor',
+    journal: 'Limity & Denník',
+    agents: 'AI Agenti',
+  };
+
   return (
-    <div className="min-h-screen bg-[#050505] text-white overflow-x-hidden pb-24">
-      {/* Compact Sticky Top Header */}
-      <header className="sticky top-0 z-30 bg-[#050505]/90 backdrop-blur-md border-b border-white/10">
-        <div className="max-w-lg mx-auto px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
-                  advisor.sentinelSummary.overallSeverity === 'CRITICAL'
-                    ? 'bg-red-400 animate-pulse'
-                    : advisor.sentinelSummary.overallSeverity === 'WARNING'
-                      ? 'bg-amber-400'
-                      : 'bg-emerald-400'
+    <div className="min-h-screen bg-[#07090D] text-zinc-100 overflow-x-hidden pb-24 lg:pb-12">
+      {/* Responsive Left Sidebar (Mobile Slide-Over Drawer + Desktop Fixed 248px Collapsible) */}
+      <AdvisorSidebar
+        activeTab={activeTab}
+        onSelectTab={(tab) => setActiveTab(tab)}
+        mobileOpen={sidebarMobileOpen}
+        onCloseMobile={() => setSidebarMobileOpen(false)}
+        desktopCollapsed={sidebarDesktopCollapsed}
+        onToggleDesktopCollapse={() => setSidebarDesktopCollapsed((c) => !c)}
+        dataFreshnessStatus={dataFreshnessStatus}
+        syncingMarket={advisor.syncingMarket}
+        rotationBadgeCount={advisor.portfolio.rotationTriggers.length}
+        vaultBridgeReady={bridgeReady}
+        openLimitsCount={openLimitsCount}
+        expiredLimitsCount={expiredLimitsCount}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onRefreshMarket={() => void handleRefreshMarket()}
+        onSignOut={() => void signOut()}
+      />
+
+      {/* Main Content Shell shifted cleanly right of the desktop sidebar */}
+      <div
+        className={`transition-all duration-200 ${
+          sidebarDesktopCollapsed ? 'lg:pl-[72px]' : 'lg:pl-[248px]'
+        }`}
+      >
+        {/* Clean Sticky Glass Top Bar */}
+        <header className="sticky top-0 z-30 bg-[#07090D]/80 backdrop-blur-xl border-b border-white/[0.06]">
+          <div
+            className={`${
+              activeTab === 'agents' ? 'max-w-5xl' : 'max-w-xl lg:max-w-4xl'
+            } mx-auto px-4 py-3 flex items-center justify-between gap-3`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setSidebarMobileOpen(true)}
+                aria-label="Otvoriť menu"
+                className="lg:hidden p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-zinc-200 shrink-0 transition"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      advisor.sentinelSummary.overallSeverity === 'CRITICAL'
+                        ? 'bg-rose-400 animate-pulse'
+                        : advisor.sentinelSummary.overallSeverity === 'WARNING'
+                          ? 'bg-amber-400'
+                          : 'bg-emerald-400'
+                    }`}
+                  />
+                  <h1 className="text-sm font-semibold tracking-tight text-white truncate">
+                    {activeScreenTitle[activeTab]}
+                  </h1>
+                  <span className="hidden lg:inline-block text-[11px] text-zinc-500 font-normal">
+                    · BTC Cycle Advisor
+                  </span>
+                </div>
+                <p className="hidden sm:block text-[11px] text-zinc-500 mt-0.5 truncate data-value">
+                  {advisor.marketCache?.fetched_at || advisor.marketCache?.updated_at
+                    ? `Posledná synchronizácia: ${formatDateSk(
+                        advisor.marketCache?.fetched_at ?? advisor.marketCache?.updated_at ?? '',
+                      )}`
+                    : 'Čakám na synchronizáciu živých dát'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {/* Compact Live Freshness Pill + Refresh Trigger */}
+              <button
+                type="button"
+                onClick={handleRefreshMarket}
+                disabled={advisor.syncingMarket}
+                aria-label="Obnoviť dáta"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-medium transition disabled:opacity-50 ${
+                  advisor.syncingMarket
+                    ? 'bg-sky-500/10 border-sky-400/25 text-sky-300'
+                    : dataIsFresh
+                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/15'
+                      : 'bg-amber-500/10 border-amber-500/25 text-amber-300 hover:bg-amber-500/15'
                 }`}
-              />
-              <h1 className="text-sm font-extrabold tracking-tight text-white truncate">
-                BTC Cycle Advisor
-              </h1>
-            </div>
-            <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-              {advisor.syncingMarket ? (
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-300 truncate">
-                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                  Synchronizujem živé dáta…
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    advisor.syncingMarket
+                      ? 'bg-sky-400 animate-pulse'
+                      : dataIsFresh
+                        ? 'bg-emerald-400'
+                        : 'bg-amber-400'
+                  }`}
+                />
+                <span>
+                  {advisor.syncingMarket ? 'SYNC…' : dataIsFresh ? 'DÁTA OK' : 'OVERIŤ'}
                 </span>
-              ) : dataIsFresh ? (
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-300 truncate">
-                  <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[9px] font-bold">
-                    Dáta aktuálne
-                  </span>
-                  <span className="text-zinc-400 truncate">
-                    {formatDateSk(advisor.marketCache?.fetched_at ?? advisor.marketCache?.updated_at ?? '')}
-                  </span>
-                </span>
-              ) : (
-                <span className="text-[10px] text-amber-300 truncate">
-                  {advisor.marketCache?.updated_at
-                    ? `Overiť dáta · ${formatDateSk(advisor.marketCache.updated_at)}`
-                    : 'Čakám na synchronizáciu'}
-                </span>
-              )}
+                <RefreshCw
+                  className={`w-3 h-3 shrink-0 ${advisor.syncingMarket ? 'animate-spin' : ''}`}
+                />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                aria-label="Nastavenia portfólia"
+                className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-zinc-300 hover:text-white transition"
+              >
+                <Settings2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                aria-label="Odhlásiť sa"
+                className="hidden sm:inline-flex p-2 rounded-xl bg-white/[0.04] hover:bg-rose-500/15 border border-white/[0.07] text-zinc-400 hover:text-rose-300 transition"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
             </div>
           </div>
+        </header>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleRefreshMarket}
-              disabled={advisor.syncingMarket}
-              aria-label="Obnoviť dáta"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-zinc-200 disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${advisor.syncingMarket ? 'animate-spin text-emerald-400' : ''}`} />
-              <span>Obnoviť dáta</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              aria-label="Nastavenia portfólia"
-              className="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200"
-            >
-              <Settings2 className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void signOut()}
-              aria-label="Odhlásiť sa"
-              className="p-1.5 rounded-xl bg-white/5 hover:bg-red-500/20 border border-white/10 text-zinc-300 hover:text-red-300"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content Container (390px-safe, zero horizontal overflow) */}
-      <main className="max-w-lg mx-auto px-3.5 pt-3.5">
+        {/* Main Content Container (390px-safe, generous Wealthfolio breathing room, zero overflow) */}
+        <main
+          className={`${
+            activeTab === 'agents' ? 'max-w-5xl' : 'max-w-xl lg:max-w-4xl'
+          } mx-auto px-4 pt-5`}
+        >
         {advisor.loadingInitial && !advisor.marketCache ? (
           <div className="rounded-2xl bg-[#0B0D11] border border-white/10 p-8 flex flex-col items-center justify-center gap-3 text-center">
             <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
@@ -269,16 +344,30 @@ export default function Index() {
                 }}
               />
             )}
+
+            {activeTab === 'agents' && (
+              <Suspense
+                fallback={
+                  <div className="rounded-2xl bg-[#0B0D11] border border-white/10 p-8 flex flex-col items-center justify-center gap-3 text-center">
+                    <Loader2 className="w-6 h-6 animate-spin text-purple-400" />
+                    <p className="text-xs text-zinc-300">Načítavam izolovanú vrstvu AI Agenti…</p>
+                  </div>
+                }
+              >
+                <IsolatedAgentPage lang="sk" />
+              </Suspense>
+            )}
           </>
         )}
       </main>
+      </div>
 
-      {/* Mobile-First 4-Tab Bottom Navigation Bar */}
+      {/* Floating-feel Mobile 4-Tab Bottom Navigation Bar (< 1024px) */}
       <nav
         aria-label="Hlavná navigácia"
-        className="fixed bottom-0 inset-x-0 z-40 bg-[#080A0E]/95 backdrop-blur-md border-t border-white/10 nav-safe-bottom"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0A0D13]/92 backdrop-blur-xl border-t border-white/[0.06] nav-safe-bottom"
       >
-        <div className="max-w-lg mx-auto grid grid-cols-4 px-1.5 py-1.5">
+        <div className="max-w-xl mx-auto grid grid-cols-4 px-2 py-1.5">
           {(
             [
               { id: 'advisor', label: 'Advisor', icon: Activity, badge: null, badgeTone: 'purple' },
@@ -306,23 +395,26 @@ export default function Index() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl transition ${
-                  active ? 'text-emerald-400 bg-emerald-500/10' : 'text-zinc-400 hover:text-zinc-200'
+                className={`relative flex flex-col items-center justify-center gap-1 pt-2 pb-1.5 px-1 rounded-xl transition ${
+                  active ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-300'
                 }`}
               >
+                {active && (
+                  <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.85)]" />
+                )}
                 <div className="relative">
-                  <Icon className="w-5 h-5" />
+                  <Icon className="w-[18px] h-[18px]" />
                   {item.badge !== null && (
                     <span
-                      className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-white text-[9px] font-extrabold flex items-center justify-center ${
-                        item.badgeTone === 'red' ? 'bg-red-500' : 'bg-purple-500'
+                      className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-white text-[9px] font-bold data-value flex items-center justify-center ${
+                        item.badgeTone === 'red' ? 'bg-rose-500' : 'bg-purple-500'
                       }`}
                     >
                       {item.badge}
                     </span>
                   )}
                 </div>
-                <span className="text-[10px] font-semibold leading-tight text-center truncate max-w-full">
+                <span className="text-[10px] font-medium leading-tight text-center truncate max-w-full">
                   {item.label}
                 </span>
               </button>
