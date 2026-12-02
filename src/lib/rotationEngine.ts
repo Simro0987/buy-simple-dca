@@ -1,0 +1,415 @@
+import {
+  DCA_ASSETS,
+  VAULT_ASSETS,
+  isVaultAsset,
+  type AdvisorAssetDef,
+  type AdvisorSymbol,
+  type AdvisorTransaction,
+  type MarketCache,
+  type SystemState,
+} from '@/lib/advisorAssets';
+import type { CycleEvaluationResult } from '@/lib/cycleEngine';
+
+export const COLD_STORAGE_BATCH_USD = 1000;
+export const CORE_BTC_COLD_TARGET_PCT = 67;
+export const CORE_BTC_ARB_TARGET_PCT = 33;
+export const CORE_BTC_ARB_SKIM_ALERT_PCT = 38;
+
+export interface PortfolioHoldingRow {
+  asset: AdvisorAssetDef;
+  quantity: number;
+  priceUsd: number;
+  priceBtc: number;
+  valueUsd: number;
+  valueBtc: number;
+  shareOfDcaPct: number;
+  avgCostBtc: number | null;
+  gainVsBtcPct: number | null;
+  weeksHeld: number;
+  altBtcPercentile2y: number | null;
+}
+
+export interface RotationTriggerItem {
+  asset: AdvisorAssetDef;
+  severity: 'ACTION' | 'WARNING';
+  badgeSk: string;
+  reasonSk: string;
+  rotatePct: number;
+  rotateQty: number;
+  rotateUsd: number;
+  targetSymbol: 'BTC' | 'sUSDS';
+  targetLabelSk: string;
+}
+
+export interface CoreBtcCustodyStatus {
+  coldStorageBtc: number;
+  arbWbtc: number;
+  totalCoreBtc: number;
+  coldStorageUsd: number;
+  arbWbtcUsd: number;
+  totalCoreUsd: number;
+  coldSharePct: number;
+  arbSharePct: number;
+  excessArbWbtc: number;
+  excessArbWbtcUsd: number;
+  coldBatchProgressPct: number;
+  coldBatchReady: boolean;
+  skimAndLockAlert: boolean;
+}
+
+export interface BtcBenchmarkSummary {
+  totalDcaUsd: number;
+  totalDcaBtc: number;
+  benchmarkBtc: number;
+  alphaBtc: number;
+  alphaPct: number;
+  hasBenchmarkData: boolean;
+  dcaTxInvestedUsd: number;
+}
+
+export interface PortfolioAndRotationResult {
+  dcaHoldings: PortfolioHoldingRow[];
+  dcaBySymbol: Record<AdvisorSymbol, PortfolioHoldingRow>;
+  dcaSharesPct: Record<AdvisorSymbol, number>;
+  vaultQuantities: Record<'sUSDS' | 'GLDx' | 'SPYx' | 'BRK.Bx', number>;
+  totalDcaUsd: number;
+  coreBtcSharePct: number;
+  hasAnyDcaHoldings: boolean;
+  custody: CoreBtcCustodyStatus;
+  benchmark: BtcBenchmarkSummary;
+  rotationTriggers: RotationTriggerItem[];
+}
+
+export function derivePortfolioAndRotations(
+  state: SystemState,
+  transactions: AdvisorTransaction[],
+  market: MarketCache | null,
+  cycle: CycleEvaluationResult | null,
+  now = new Date(),
+): PortfolioAndRotationResult {
+  const assetsMetrics = market?.payload?.assets;
+  const btcPrice = market?.btc_price_usd ?? 0;
+
+  // 1. Compute quantities for all 13 assets strictly separating DCA from Vault
+  const qtyMap: Record<AdvisorSymbol, number> = {
+    BTC: 0,
+    MSTRx: Math.max(0, Number(state.initial_balances?.MSTRx ?? 0)),
+    wstETH: Math.max(0, Number(state.initial_balances?.wstETH ?? 0)),
+    SOL: Math.max(0, Number(state.initial_balances?.SOL ?? 0)),
+    AAVE: Math.max(0, Number(state.initial_balances?.AAVE ?? 0)),
+    LINK: Math.max(0, Number(state.initial_balances?.LINK ?? 0)),
+    HYPE: Math.max(0, Number(state.initial_balances?.HYPE ?? 0)),
+    PENDLE: Math.max(0, Number(state.initial_balances?.PENDLE ?? 0)),
+    RENDER: Math.max(0, Number(state.initial_balances?.RENDER ?? 0)),
+    sUSDS: Math.max(0, Number(state.initial_balances?.sUSDS ?? 0)),
+    GLDx: Math.max(0, Number(state.initial_balances?.GLDx ?? 0)),
+    SPYx: Math.max(0, Number(state.initial_balances?.SPYx ?? 0)),
+    'BRK.Bx': Math.max(0, Number(state.initial_balances?.['BRK.Bx'] ?? 0)),
+  };
+
+  // Cost basis in BTC & earliest buy date per non-BTC DCA asset
+  const btcCostQty: Partial<Record<AdvisorSymbol, { costBtc: number; qty: number; firstMs: number }>> = {};
+
+  let benchmarkBtc = 0;
+  let dcaTxInvestedUsd = 0;
+
+  // Sort chronologically for accurate average BTC cost & holding duration
+  const sortedTxs = [...transactions].sort(
+    (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+  );
+
+  for (const tx of sortedTxs) {
+    const sym = tx.asset_symbol;
+    const q = Number(tx.quantity || 0);
+    const totalUsd = Number(tx.total_usd || 0);
+    const priceInBtc = Number(tx.price_in_btc || 0);
+    const createdMs = new Date(tx.created_at).getTime();
+
+    if (tx.tx_type === 'BUY_DCA' || tx.tx_type === 'BUY_LIMIT') {
+      if (!isVaultAsset(sym)) {
+        if (sym !== 'BTC') {
+          qtyMap[sym] = Math.max(0, (qtyMap[sym] ?? 0) + q);
+          const prev = btcCostQty[sym] ?? { costBtc: 0, qty: 0, firstMs: createdMs };
+          btcCostQty[sym] = {
+            costBtc: prev.costBtc + q * priceInBtc,
+            qty: prev.qty + q,
+            firstMs: Math.min(prev.firstMs, createdMs),
+          };
+        }
+        const bench =
+          tx.benchmark_btc_qty > 0
+            ? tx.benchmark_btc_qty
+            : tx.btc_price_at_tx > 0
+              ? totalUsd / tx.btc_price_at_tx
+              : 0;
+        benchmarkBtc += bench;
+        dcaTxInvestedUsd += totalUsd;
+      } else {
+        // E.g. Core BTC redirected to sUSDS at S_BTC >= 72
+        qtyMap[sym] = Math.max(0, (qtyMap[sym] ?? 0) + q);
+      }
+    } else if (tx.tx_type === 'ROTATE_TO_BTC') {
+      if (sym !== 'BTC' && !isVaultAsset(sym)) {
+        // Positive quantity in ROTATE_TO_BTC represents rotated-out altcoin units (or signed)
+        const soldQty = Math.abs(q);
+        qtyMap[sym] = Math.max(0, (qtyMap[sym] ?? 0) - soldQty);
+        const prev = btcCostQty[sym];
+        if (prev && prev.qty > 0) {
+          const remainRatio = Math.max(0, (prev.qty - soldQty) / prev.qty);
+          btcCostQty[sym] = {
+            costBtc: prev.costBtc * remainRatio,
+            qty: Math.max(0, prev.qty - soldQty),
+            firstMs: prev.firstMs,
+          };
+        }
+      } else if (sym === 'sUSDS') {
+        qtyMap.sUSDS = Math.max(0, qtyMap.sUSDS + q);
+      }
+    } else if (tx.tx_type === 'DRIP_OUT_VAULT') {
+      if (sym === 'sUSDS') {
+        qtyMap.sUSDS = Math.max(0, qtyMap.sUSDS + Math.abs(q));
+      }
+    } else if (tx.tx_type === 'VAULT_BRIDGE') {
+      if (sym === 'sUSDS') {
+        qtyMap.sUSDS = Math.max(0, qtyMap.sUSDS - Math.abs(q));
+      } else if (isVaultAsset(sym)) {
+        qtyMap[sym] = Math.max(0, qtyMap[sym] + Math.abs(q));
+      }
+    } else if (tx.tx_type === 'DRIP_IN_BTC') {
+      if (sym === 'sUSDS' || sym === 'GLDx') {
+        qtyMap[sym] = Math.max(0, qtyMap[sym] - Math.abs(q));
+      }
+    }
+  }
+
+  // Core BTC is strictly Cold Storage BTC + Arbitrum Aave V3 WBTC
+  const coldStorageBtc = Math.max(0, Number(state.cold_storage_btc || 0));
+  const arbWbtc = Math.max(0, Number(state.defi_collateral_wbtc || 0));
+  const totalCoreBtc = Number((coldStorageBtc + arbWbtc).toFixed(8));
+  qtyMap.BTC = totalCoreBtc;
+
+  // Build DCA holding rows (STRICTLY the 9 DCA assets — NEVER includes 4 Vault assets)
+  const rawDcaRows = DCA_ASSETS.map((asset) => {
+    const quantity = Number((qtyMap[asset.symbol] ?? 0).toFixed(asset.symbol === 'BTC' ? 6 : 4));
+    const m = assetsMetrics?.[asset.symbol];
+    const priceUsd = asset.symbol === 'BTC' ? btcPrice : (m?.price_usd ?? 0);
+    const priceBtc = asset.symbol === 'BTC' ? 1 : (btcPrice > 0 && priceUsd > 0 ? priceUsd / btcPrice : 0);
+    const valueUsd = Number((quantity * priceUsd).toFixed(2));
+    const valueBtc = Number((btcPrice > 0 ? valueUsd / btcPrice : asset.symbol === 'BTC' ? quantity : 0).toFixed(6));
+
+    const cb = btcCostQty[asset.symbol];
+    const avgCostBtc = cb && cb.qty > 0 ? cb.costBtc / cb.qty : null;
+    const gainVsBtcPct =
+      avgCostBtc && avgCostBtc > 0 && priceBtc > 0
+        ? Number((((priceBtc - avgCostBtc) / avgCostBtc) * 100).toFixed(1))
+        : null;
+    const weeksHeld =
+      cb && cb.qty > 0
+        ? Number((Math.max(0, now.getTime() - cb.firstMs) / (7 * 86400 * 1000)).toFixed(1))
+        : 0;
+
+    return {
+      asset,
+      quantity,
+      priceUsd,
+      priceBtc,
+      valueUsd,
+      valueBtc,
+      shareOfDcaPct: 0,
+      avgCostBtc,
+      gainVsBtcPct,
+      weeksHeld,
+      altBtcPercentile2y: m?.alt_btc_percentile_2y ?? null,
+    };
+  });
+
+  const totalDcaUsd = Number(rawDcaRows.reduce((s, r) => s + r.valueUsd, 0).toFixed(2));
+  const dcaHoldings: PortfolioHoldingRow[] = rawDcaRows.map((r) => ({
+    ...r,
+    shareOfDcaPct: totalDcaUsd > 0 ? Number(((r.valueUsd / totalDcaUsd) * 100).toFixed(1)) : 0,
+  }));
+
+  const dcaBySymbol = Object.fromEntries(dcaHoldings.map((h) => [h.asset.symbol, h])) as Record<
+    AdvisorSymbol,
+    PortfolioHoldingRow
+  >;
+
+  const dcaSharesPct = Object.fromEntries(
+    dcaHoldings.map((h) => [h.asset.symbol, h.shareOfDcaPct]),
+  ) as Record<AdvisorSymbol, number>;
+
+  const coreBtcSharePct = dcaSharesPct.BTC ?? 0;
+  const hasAnyDcaHoldings = totalDcaUsd > 0 || totalCoreBtc > 0;
+
+  // Core BTC Custody (67% Cold Storage / 33% Arbitrum WBTC)
+  const coldStorageUsd = Number((coldStorageBtc * btcPrice).toFixed(2));
+  const arbWbtcUsd = Number((arbWbtc * btcPrice).toFixed(2));
+  const totalCoreUsd = Number((totalCoreBtc * btcPrice).toFixed(2));
+  const coldSharePct = totalCoreBtc > 0 ? Number(((coldStorageBtc / totalCoreBtc) * 100).toFixed(1)) : 0;
+  const arbSharePct = totalCoreBtc > 0 ? Number(((arbWbtc / totalCoreBtc) * 100).toFixed(1)) : 0;
+
+  const targetArbWbtc = totalCoreBtc * (CORE_BTC_ARB_TARGET_PCT / 100);
+  const excessArbWbtc = Number(Math.max(0, arbWbtc - targetArbWbtc).toFixed(6));
+  const excessArbWbtcUsd = Number((excessArbWbtc * btcPrice).toFixed(2));
+  const coldBatchProgressPct = Number(Math.min(100, (excessArbWbtcUsd / COLD_STORAGE_BATCH_USD) * 100).toFixed(1));
+  const coldBatchReady = excessArbWbtcUsd >= COLD_STORAGE_BATCH_USD;
+  const skimAndLockAlert = totalCoreBtc > 0 && arbSharePct > CORE_BTC_ARB_SKIM_ALERT_PCT;
+
+  const custody: CoreBtcCustodyStatus = {
+    coldStorageBtc,
+    arbWbtc,
+    totalCoreBtc,
+    coldStorageUsd,
+    arbWbtcUsd,
+    totalCoreUsd,
+    coldSharePct,
+    arbSharePct,
+    excessArbWbtc,
+    excessArbWbtcUsd,
+    coldBatchProgressPct,
+    coldBatchReady,
+    skimAndLockAlert,
+  };
+
+  // 100% BTC DCA Benchmark (strictly 9 DCA assets — Vault excluded)
+  const totalDcaBtc = Number((btcPrice > 0 ? totalDcaUsd / btcPrice : totalCoreBtc).toFixed(6));
+  const roundedBenchBtc = Number(benchmarkBtc.toFixed(6));
+  const hasBenchmarkData = roundedBenchBtc > 0;
+  const alphaBtc = hasBenchmarkData ? Number((totalDcaBtc - roundedBenchBtc).toFixed(6)) : 0;
+  const alphaPct = hasBenchmarkData ? Number(((alphaBtc / roundedBenchBtc) * 100).toFixed(1)) : 0;
+
+  const benchmark: BtcBenchmarkSummary = {
+    totalDcaUsd,
+    totalDcaBtc,
+    benchmarkBtc: roundedBenchBtc,
+    alphaBtc,
+    alphaPct,
+    hasBenchmarkData,
+    dcaTxInvestedUsd: Number(dcaTxInvestedUsd.toFixed(2)),
+  };
+
+  // Rotation Triggers -> BTC (or sUSDS if S_BTC >= 78)
+  const rotationTriggers: RotationTriggerItem[] = [];
+  const targetSymbol: 'BTC' | 'sUSDS' = cycle && cycle.sBtc >= 78 ? 'sUSDS' : 'BTC';
+  const targetLabelSk = targetSymbol === 'sUSDS' ? 'sUSDS (S_BTC ≥ 78)' : 'WBTC / BTC';
+  const mstrMnav = market?.mstr_mnav ?? null;
+  const inUptrend = Boolean(cycle?.above50dEma && cycle?.above200wSma);
+
+  for (const row of dcaHoldings) {
+    if (row.asset.symbol === 'BTC' || row.valueUsd <= 0 || row.quantity <= 0) continue;
+
+    // 1. MSTRx mNAV profit rotation
+    if (row.asset.symbol === 'MSTRx' && mstrMnav !== null) {
+      if (mstrMnav >= 2.0) {
+        rotationTriggers.push({
+          asset: row.asset,
+          severity: 'ACTION',
+          badgeSk: `ROTÁCIA 50 % → ${targetSymbol === 'sUSDS' ? 'sUSDS' : 'BTC'}`,
+          reasonSk: `MSTR mNAV ${mstrMnav.toFixed(2)}× ≥ 2.00× (vysoká prémia)`,
+          rotatePct: 50,
+          rotateQty: Number((row.quantity * 0.5).toFixed(4)),
+          rotateUsd: Number((row.valueUsd * 0.5).toFixed(2)),
+          targetSymbol,
+          targetLabelSk,
+        });
+        continue;
+      }
+      if (mstrMnav >= 1.5) {
+        rotationTriggers.push({
+          asset: row.asset,
+          severity: 'ACTION',
+          badgeSk: `ROTÁCIA 25 % → ${targetSymbol === 'sUSDS' ? 'sUSDS' : 'BTC'}`,
+          reasonSk: `MSTR mNAV ${mstrMnav.toFixed(2)}× ≥ 1.50×`,
+          rotatePct: 25,
+          rotateQty: Number((row.quantity * 0.25).toFixed(4)),
+          rotateUsd: Number((row.valueUsd * 0.25).toFixed(2)),
+          targetSymbol,
+          targetLabelSk,
+        });
+        continue;
+      }
+    }
+
+    // 2. High-Beta Time-Stop in uptrend (12-15w warning, >=16w rotate)
+    if (row.asset.category === 'HIGH_BETA' && inUptrend && row.weeksHeld >= 12) {
+      if (row.weeksHeld >= 16) {
+        rotationTriggers.push({
+          asset: row.asset,
+          severity: 'ACTION',
+          badgeSk: `TIME-STOP ROTÁCIA → ${targetSymbol === 'sUSDS' ? 'sUSDS' : 'BTC'}`,
+          reasonSk: `High-Beta držané ${row.weeksHeld.toFixed(0)} týž. (≥ 16 týž. v rastovom trende)`,
+          rotatePct: 100,
+          rotateQty: row.quantity,
+          rotateUsd: row.valueUsd,
+          targetSymbol,
+          targetLabelSk,
+        });
+        continue;
+      } else {
+        rotationTriggers.push({
+          asset: row.asset,
+          severity: 'WARNING',
+          badgeSk: `TIME-STOP VAROVANIE (${row.weeksHeld.toFixed(0)}/16 týž.)`,
+          reasonSk: `High-Beta sa blíži k 16-týždňovému time-stopu v rastovom trende.`,
+          rotatePct: 0,
+          rotateQty: 0,
+          rotateUsd: 0,
+          targetSymbol,
+          targetLabelSk,
+        });
+      }
+    }
+
+    // 3. Outperformance >= +50% vs BTC
+    if (row.gainVsBtcPct !== null && row.gainVsBtcPct >= 50) {
+      rotationTriggers.push({
+        asset: row.asset,
+        severity: 'ACTION',
+        badgeSk: `ROTÁCIA 30 % → ${targetSymbol === 'sUSDS' ? 'sUSDS' : 'BTC'}`,
+        reasonSk: `Nadvýkonnosť +${row.gainVsBtcPct.toFixed(1)} % voči BTC (≥ +50 %)`,
+        rotatePct: 30,
+        rotateQty: Number((row.quantity * 0.3).toFixed(4)),
+        rotateUsd: Number((row.valueUsd * 0.3).toFixed(2)),
+        targetSymbol,
+        targetLabelSk,
+      });
+      continue;
+    }
+
+    // 4. Portfolio cap hit OR 2Y ALT/BTC percentile >= 90
+    const capHit = row.asset.portfolioCapPct !== null && row.shareOfDcaPct >= row.asset.portfolioCapPct;
+    const pct90 = row.altBtcPercentile2y !== null && row.altBtcPercentile2y >= 90;
+    if (capHit || pct90) {
+      rotationTriggers.push({
+        asset: row.asset,
+        severity: 'ACTION',
+        badgeSk: `ROTÁCIA 30 % → ${targetSymbol === 'sUSDS' ? 'sUSDS' : 'BTC'}`,
+        reasonSk: capHit
+          ? `Dosiahnutý strop portfólia (${row.shareOfDcaPct.toFixed(1)} % ≥ ${row.asset.portfolioCapPct} %)`
+          : `ALT/BTC na ${row.altBtcPercentile2y?.toFixed(0)}. percentile (≥ 90. perc. za 2Y)`,
+        rotatePct: 30,
+        rotateQty: Number((row.quantity * 0.3).toFixed(4)),
+        rotateUsd: Number((row.valueUsd * 0.3).toFixed(2)),
+        targetSymbol,
+        targetLabelSk,
+      });
+    }
+  }
+
+  const vaultQuantities = Object.fromEntries(
+    VAULT_ASSETS.map((v) => [v.symbol, Number((qtyMap[v.symbol] ?? 0).toFixed(4))]),
+  ) as Record<'sUSDS' | 'GLDx' | 'SPYx' | 'BRK.Bx', number>;
+
+  return {
+    dcaHoldings,
+    dcaBySymbol,
+    dcaSharesPct,
+    vaultQuantities,
+    totalDcaUsd,
+    coreBtcSharePct,
+    hasAnyDcaHoldings,
+    custody,
+    benchmark,
+    rotationTriggers,
+  };
+}
