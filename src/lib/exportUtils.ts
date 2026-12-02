@@ -1,7 +1,9 @@
 import type {
   AdvisorLimitOrder,
   AdvisorTransaction,
+  AiBriefingRow,
   MarketCache,
+  ProtocolAlertRow,
   SystemState,
 } from '@/lib/advisorAssets';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
@@ -10,6 +12,8 @@ import type { ExecutionPlanResult } from '@/lib/executionEngine';
 import type { PortfolioAndRotationResult } from '@/lib/rotationEngine';
 import type { CapitulationEngineResult } from '@/lib/capitulationEngine';
 import type { VaultEngineResult } from '@/lib/vaultEngine';
+import type { DefiSaverLeverageResult } from '@/lib/leverageEngine';
+import { summarizeSentinelAlerts } from '@/lib/sentinelEngine';
 
 function escapeCsvCell(value: string | number | null | undefined): string {
   const str = value === null || value === undefined ? '' : String(value);
@@ -91,6 +95,31 @@ export interface DeterministicReportSnapshot {
     override_drip_in_pct: number | null;
     aave_v3_stress_test: CapitulationEngineResult['aaveStressTest'];
   };
+  leverage_defi_saver: {
+    aave_usdc_borrow_apy: number | null;
+    high_borrow_apy_warning: boolean;
+    net_equity_core_btc: number;
+    gross_collateral_wbtc: number;
+    defi_debt_usdc: number;
+    current_leverage: number;
+    current_ratio_pct: number | null;
+    current_ltv_pct: number;
+    target_leverage: number;
+    auto_repay: DefiSaverLeverageResult['autoRepay'];
+    auto_boost: DefiSaverLeverageResult['autoBoost'];
+    todays_action: DefiSaverLeverageResult['rebalance'];
+  } | null;
+  protocol_sentinel: {
+    overall_status: 'OK' | 'WARNING' | 'CRITICAL';
+    latest_checked_at: string | null;
+    checks: ProtocolAlertRow[];
+  };
+  latest_ai_briefing: {
+    created_at: string;
+    provider_model: string;
+    macro_shield_active: boolean;
+    summary_bullets: string[];
+  } | null;
   dca_scoring_and_weights: Array<{
     symbol: string;
     category: string;
@@ -112,6 +141,8 @@ export interface DeterministicReportSnapshot {
     boost_from_reserve_usd: number;
     arbitrum_total_usd: number;
     solana_total_usd: number;
+    hyperevm_total_usd: number;
+    near_total_usd: number;
     orders: Array<{
       symbol: string;
       execution_symbol: string;
@@ -142,6 +173,7 @@ export interface DeterministicReportSnapshot {
     btc_price_usd: number | null;
     fear_greed_index: number | null;
     mstr_mnav: number | null;
+    aave_usdc_borrow_apy: number | null;
     nasdaq_open: boolean;
   };
   system_state: {
@@ -149,6 +181,7 @@ export interface DeterministicReportSnapshot {
     cold_storage_btc: number;
     defi_collateral_wbtc: number;
     defi_debt_usdc: number;
+    pending_cold_storage_usd: number;
     pending_solana_bridge_usd: number;
   };
 }
@@ -163,6 +196,9 @@ export function buildDeterministicJsonReport(params: {
   portfolio: PortfolioAndRotationResult;
   vault: VaultEngineResult;
   limitOrders: AdvisorLimitOrder[];
+  leverage?: DefiSaverLeverageResult | null;
+  protocolAlerts?: ProtocolAlertRow[];
+  latestBriefing?: AiBriefingRow | null;
   now?: Date;
 }): DeterministicReportSnapshot {
   const {
@@ -175,8 +211,13 @@ export function buildDeterministicJsonReport(params: {
     portfolio,
     vault,
     limitOrders,
+    leverage = null,
+    protocolAlerts = [],
+    latestBriefing = null,
     now = new Date(),
   } = params;
+
+  const sentinelSummary = summarizeSentinelAlerts(protocolAlerts);
 
   return {
     exported_at: now.toISOString(),
@@ -210,6 +251,35 @@ export function buildDeterministicJsonReport(params: {
       override_drip_in_pct: capitulation.overrideDripInPct,
       aave_v3_stress_test: capitulation.aaveStressTest,
     },
+    leverage_defi_saver: leverage
+      ? {
+          aave_usdc_borrow_apy: leverage.aaveUsdcBorrowApy,
+          high_borrow_apy_warning: leverage.highBorrowApyWarning,
+          net_equity_core_btc: leverage.equity.netCoreBtc,
+          gross_collateral_wbtc: leverage.equity.defiCollateralWbtc,
+          defi_debt_usdc: leverage.equity.defiDebtUsdc,
+          current_leverage: leverage.currentLeverage,
+          current_ratio_pct: leverage.currentRatioPct,
+          current_ltv_pct: leverage.currentLtvPct,
+          target_leverage: leverage.targetLeverage,
+          auto_repay: leverage.autoRepay,
+          auto_boost: leverage.autoBoost,
+          todays_action: leverage.rebalance,
+        }
+      : null,
+    protocol_sentinel: {
+      overall_status: sentinelSummary.overallSeverity,
+      latest_checked_at: sentinelSummary.latestCheckedAt,
+      checks: sentinelSummary.alerts,
+    },
+    latest_ai_briefing: latestBriefing
+      ? {
+          created_at: latestBriefing.created_at,
+          provider_model: latestBriefing.provider_model,
+          macro_shield_active: latestBriefing.macro_shield_active,
+          summary_bullets: latestBriefing.summary_bullets,
+        }
+      : null,
     dca_scoring_and_weights: scoring.assets.map((a) => ({
       symbol: a.asset.symbol,
       category: a.asset.category,
@@ -231,6 +301,8 @@ export function buildDeterministicJsonReport(params: {
       boost_from_reserve_usd: execution.boostFromReserveUsd,
       arbitrum_total_usd: execution.arbitrumTotalUsd,
       solana_total_usd: execution.solanaTotalUsd,
+      hyperevm_total_usd: execution.hyperevmTotalUsd,
+      near_total_usd: execution.nearTotalUsd,
       orders: execution.orders.map((o) => ({
         symbol: o.asset.symbol,
         execution_symbol: o.executionSymbol,
@@ -261,6 +333,7 @@ export function buildDeterministicJsonReport(params: {
       btc_price_usd: market?.btc_price_usd ?? null,
       fear_greed_index: market?.fear_greed_index ?? null,
       mstr_mnav: market?.mstr_mnav ?? null,
+      aave_usdc_borrow_apy: market?.aave_usdc_borrow_apy ?? null,
       nasdaq_open: market?.nasdaq_open ?? false,
     },
     system_state: {
@@ -268,6 +341,7 @@ export function buildDeterministicJsonReport(params: {
       cold_storage_btc: state.cold_storage_btc,
       defi_collateral_wbtc: state.defi_collateral_wbtc,
       defi_debt_usdc: state.defi_debt_usdc,
+      pending_cold_storage_usd: state.pending_cold_storage_usd ?? 0,
       pending_solana_bridge_usd: state.pending_solana_bridge_usd,
     },
   };

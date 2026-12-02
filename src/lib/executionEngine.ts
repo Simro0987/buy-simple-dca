@@ -1,4 +1,4 @@
-import type { AdvisorAssetDef, AdvisorSymbol, MarketCache } from '@/lib/advisorAssets';
+import type { AdvisorAssetDef, AdvisorSymbol, AssetNetwork, MarketCache } from '@/lib/advisorAssets';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import type { ScoringEngineResult } from '@/lib/scoringEngine';
 
@@ -27,6 +27,13 @@ export interface ExecutionOrderLine {
   nasdaqWaiting: boolean;
 }
 
+export interface NetworkAllocationTotal {
+  network: AssetNetwork;
+  labelSk: string;
+  venueSk: string;
+  totalUsd: number;
+}
+
 export interface ExecutionPlanResult {
   sanityBlocked: boolean;
   belowMinimumBudget: boolean;
@@ -43,6 +50,9 @@ export interface ExecutionPlanResult {
   droppedAssetsSk: string[];
   arbitrumTotalUsd: number;
   solanaTotalUsd: number;
+  hyperevmTotalUsd: number;
+  nearTotalUsd: number;
+  networkTotals: NetworkAllocationTotal[];
 }
 
 export function buildWeeklyExecutionPlan(
@@ -117,10 +127,13 @@ export function buildWeeklyExecutionPlan(
       droppedAssetsSk: [],
       arbitrumTotalUsd: 0,
       solanaTotalUsd: 0,
+      hyperevmTotalUsd: 0,
+      nearTotalUsd: 0,
+      networkTotals: [],
     };
   }
 
-  // Iterative Top-N selection enforcing minOrderUsd ($25 MSTRx, $15 others)
+  // Iterative Top-N selection enforcing minOrderUsd ($25 MSTRx/BMNR, $15 others)
   let candidates = scoring.assets
     .filter((a) => a.dynamicWeightPct > 0)
     .map((a) => ({ ...a }));
@@ -134,7 +147,6 @@ export function buildWeeklyExecutionPlan(
     });
     if (violating.length === 0) break;
 
-    // Drop the candidate with the lowest dynamic weight
     candidates.sort((a, b) => {
       if (a.dynamicWeightPct !== b.dynamicWeightPct) return a.dynamicWeightPct - b.dynamicWeightPct;
       if (a.asset.minOrderUsd !== b.asset.minOrderUsd) return b.asset.minOrderUsd - a.asset.minOrderUsd;
@@ -144,7 +156,6 @@ export function buildWeeklyExecutionPlan(
     droppedAssetsSk.push(`${removed.asset.symbol} (pod min. $${removed.asset.minOrderUsd})`);
   }
 
-  // Sort back by displayOrder / descending weight for clean display
   candidates.sort((a, b) => b.dynamicWeightPct - a.dynamicWeightPct);
 
   const finalSumW = candidates.reduce((s, c) => s + c.dynamicWeightPct, 0);
@@ -163,9 +174,14 @@ export function buildWeeklyExecutionPlan(
       effectiveDeployUsd,
       redirectCoreBtcToSusds,
       orders: [],
-      droppedAssetsSk: [`Rozpočet $${effectiveDeployUsd.toFixed(0)} je pod minimálnou objednávkou $${minSingleOrder} — odlož do cash rezervy.`],
+      droppedAssetsSk: [
+        `Rozpočet $${effectiveDeployUsd.toFixed(0)} je pod minimálnou objednávkou $${minSingleOrder} — odlož do cash rezervy.`,
+      ],
       arbitrumTotalUsd: 0,
       solanaTotalUsd: 0,
+      hyperevmTotalUsd: 0,
+      nearTotalUsd: 0,
+      networkTotals: [],
     };
   }
 
@@ -186,7 +202,7 @@ export function buildWeeklyExecutionPlan(
     const spotPriceUsd = metrics?.price_usd ?? 0;
     const atr14dUsd = metrics?.atr_14d_usd ?? null;
     const isBtc = c.asset.symbol === 'BTC';
-    const isMstr = c.asset.symbol === 'MSTRx';
+    const isProxy = c.asset.category === 'PROXY';
     const redirected = isBtc && redirectCoreBtcToSusds;
     const executionSymbol: AdvisorSymbol = redirected ? 'sUSDS' : c.asset.symbol;
 
@@ -199,12 +215,12 @@ export function buildWeeklyExecutionPlan(
       marketSplitPct = 100;
       limitSplitPct = 0;
       limitNoteSk = 'S_BTC ≥ 72 → Core BTC presmerované 100 % do sUSDS (Arbitrum)';
-    } else if (isMstr) {
+    } else if (isProxy) {
       marketSplitPct = 100;
       limitSplitPct = 0;
       limitNoteSk = c.nasdaqWaiting
-        ? '100 % Market · ČAKÁ NA OTVORENIE NASDAQ (15:30 – 22:00 CET)'
-        : '100 % Market na Jupiteri (tokenizovaná akcia)';
+        ? '100 % Market · ČAKÁ NA OTVORENIE NASDAQ/NYSE (15:30 – 22:00 CET)'
+        : `100 % Market (${c.asset.dexVenue})`;
     } else {
       if (isBtc && metrics?.change_7d_pct !== null && metrics?.change_7d_pct !== undefined && metrics.change_7d_pct < -10) {
         marketSplitPct = 30;
@@ -212,7 +228,9 @@ export function buildWeeklyExecutionPlan(
         limitNoteSk = 'BTC 7D < -10 % → 30 % Market / 70 % 7D Limit';
       }
       if (atr14dUsd !== null && atr14dUsd > 0 && spotPriceUsd > 0) {
-        limitPriceUsd = Number(Math.max(0.0001, spotPriceUsd - 0.85 * atr14dUsd).toFixed(spotPriceUsd >= 100 ? 2 : 4));
+        limitPriceUsd = Number(
+          Math.max(0.0001, spotPriceUsd - 0.85 * atr14dUsd).toFixed(spotPriceUsd >= 100 ? 2 : 4),
+        );
       } else {
         marketSplitPct = 100;
         limitSplitPct = 0;
@@ -223,7 +241,6 @@ export function buildWeeklyExecutionPlan(
     let marketUsd = Number(((totalUsd * marketSplitPct) / 100).toFixed(2));
     let limitUsd = Number((totalUsd - marketUsd).toFixed(2));
 
-    // Minimum $10 for limit order; otherwise fold into 100% Market
     if (limitUsd > 0 && limitUsd < 10) {
       marketUsd = totalUsd;
       limitUsd = 0;
@@ -254,13 +271,43 @@ export function buildWeeklyExecutionPlan(
 
   let arbitrumTotalUsd = 0;
   let solanaTotalUsd = 0;
+  let hyperevmTotalUsd = 0;
+  let nearTotalUsd = 0;
+
   for (const o of orders) {
-    if (o.redirectedToSusds || o.asset.network === 'ARBITRUM') {
-      arbitrumTotalUsd += o.totalUsd;
-    } else {
-      solanaTotalUsd += o.totalUsd;
-    }
+    const net: AssetNetwork = o.redirectedToSusds ? 'ARBITRUM' : o.asset.network;
+    if (net === 'ARBITRUM') arbitrumTotalUsd += o.totalUsd;
+    else if (net === 'SOLANA') solanaTotalUsd += o.totalUsd;
+    else if (net === 'HYPEREVM') hyperevmTotalUsd += o.totalUsd;
+    else if (net === 'NEAR') nearTotalUsd += o.totalUsd;
   }
+
+  const networkTotals: NetworkAllocationTotal[] = [
+    {
+      network: 'ARBITRUM',
+      labelSk: 'Arbitrum One',
+      venueSk: 'CoW Swap / Matcha',
+      totalUsd: Number(arbitrumTotalUsd.toFixed(2)),
+    },
+    {
+      network: 'SOLANA',
+      labelSk: 'Solana',
+      venueSk: 'Jupiter',
+      totalUsd: Number(solanaTotalUsd.toFixed(2)),
+    },
+    {
+      network: 'HYPEREVM',
+      labelSk: 'HyperCore / HyperEVM',
+      venueSk: 'Hyperliquid Spot',
+      totalUsd: Number(hyperevmTotalUsd.toFixed(2)),
+    },
+    {
+      network: 'NEAR',
+      labelSk: 'NEAR',
+      venueSk: 'Ref / Rhea Finance',
+      totalUsd: Number(nearTotalUsd.toFixed(2)),
+    },
+  ].filter((n) => n.totalUsd > 0);
 
   return {
     sanityBlocked: false,
@@ -278,5 +325,8 @@ export function buildWeeklyExecutionPlan(
     droppedAssetsSk,
     arbitrumTotalUsd: Number(arbitrumTotalUsd.toFixed(2)),
     solanaTotalUsd: Number(solanaTotalUsd.toFixed(2)),
+    hyperevmTotalUsd: Number(hyperevmTotalUsd.toFixed(2)),
+    nearTotalUsd: Number(nearTotalUsd.toFixed(2)),
+    networkTotals,
   };
 }

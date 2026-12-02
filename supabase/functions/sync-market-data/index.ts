@@ -2,12 +2,15 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-secret',
   'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
 };
 
+const BROWSER_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
 interface DailyCandle {
-  ts: number; // ms
+  ts: number;
   high: number;
   low: number;
   close: number;
@@ -29,7 +32,7 @@ interface AssetMarketMetrics {
   sanity_reason: string | null;
 }
 
-async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 6000, init?: RequestInit): Promise<T | null> {
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 5000, init?: RequestInit): Promise<T | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -37,13 +40,30 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 6000, init?: Req
       ...init,
       signal: controller.signal,
       headers: {
-        'User-Agent': 'BTC-Cycle-Advisor/1.0',
+        'User-Agent': BROWSER_UA,
         Accept: 'application/json',
         ...(init?.headers ?? {}),
       },
     });
     if (!res.ok) return null;
     return (await res.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchTextWithTimeout(url: string, timeoutMs = 5000): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': BROWSER_UA },
+    });
+    if (!res.ok) return null;
+    return await res.text();
   } catch {
     return null;
   } finally {
@@ -172,7 +192,7 @@ async function fetchBinanceDaily(symbol: string, daysNeeded: number): Promise<Da
       const firstLimit = Math.min(1000, daysNeeded);
       const first = await fetchJsonWithTimeout<unknown[][]>(
         `${host}/api/v3/klines?symbol=${symbol}&interval=1d&limit=${firstLimit}`,
-        6500,
+        5000,
       );
       if (!Array.isArray(first) || first.length < 30) continue;
       let combined = first;
@@ -181,7 +201,7 @@ async function fetchBinanceDaily(symbol: string, daysNeeded: number): Promise<Da
         const secondLimit = Math.min(1000, daysNeeded - 1000);
         const older = await fetchJsonWithTimeout<unknown[][]>(
           `${host}/api/v3/klines?symbol=${symbol}&interval=1d&limit=${secondLimit}&endTime=${earliestTs - 1}`,
-          6500,
+          5000,
         );
         if (Array.isArray(older) && older.length > 0) {
           combined = [...older, ...first];
@@ -203,7 +223,7 @@ async function fetchBinanceDaily(symbol: string, daysNeeded: number): Promise<Da
 async function fetchCryptoCompareDaily(fsym: string, limit: number): Promise<DailyCandle[] | null> {
   const data = await fetchJsonWithTimeout<{
     Data?: { Data?: Array<{ time: number; high: number; low: number; close: number }> };
-  }>(`https://min-api.cryptocompare.com/data/v2/histoday?fsym=${fsym}&tsym=USD&limit=${Math.min(limit, 2000)}`, 6500);
+  }>(`https://min-api.cryptocompare.com/data/v2/histoday?fsym=${fsym}&tsym=USD&limit=${Math.min(limit, 2000)}`, 5000);
   const rows = data?.Data?.Data;
   if (!Array.isArray(rows) || rows.length < 30) return null;
   return rows
@@ -212,40 +232,58 @@ async function fetchCryptoCompareDaily(fsym: string, limit: number): Promise<Dai
 }
 
 async function fetchYahooDaily(ticker: string): Promise<DailyCandle[] | null> {
-  const data = await fetchJsonWithTimeout<{
-    chart?: {
-      result?: Array<{
-        timestamp?: number[];
-        indicators?: {
-          quote?: Array<{
-            high?: Array<number | null>;
-            low?: Array<number | null>;
-            close?: Array<number | null>;
-          }>;
-        };
-      }>;
-    };
-  }>(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=2y&interval=1d`, 6500);
-  const res = data?.chart?.result?.[0];
-  const ts = res?.timestamp ?? [];
-  const quote = res?.indicators?.quote?.[0];
-  if (!ts.length || !quote?.close) return null;
-  const out: DailyCandle[] = [];
-  for (let i = 0; i < ts.length; i++) {
-    const close = quote.close[i];
-    if (typeof close === 'number' && Number.isFinite(close) && close > 0) {
-      const high = typeof quote.high?.[i] === 'number' && quote.high[i]! > 0 ? quote.high[i]! : close;
-      const low = typeof quote.low?.[i] === 'number' && quote.low[i]! > 0 ? quote.low[i]! : close;
-      out.push({ ts: ts[i] * 1000, high, low, close });
+  const hosts = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
+  for (const host of hosts) {
+    const data = await fetchJsonWithTimeout<{
+      chart?: {
+        result?: Array<{
+          timestamp?: number[];
+          indicators?: {
+            quote?: Array<{
+              high?: Array<number | null>;
+              low?: Array<number | null>;
+              close?: Array<number | null>;
+            }>;
+          };
+        }>;
+      };
+    }>(`${host}/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=2y`, 5000);
+    const res = data?.chart?.result?.[0];
+    const ts = res?.timestamp ?? [];
+    const quote = res?.indicators?.quote?.[0];
+    if (!ts.length || !quote?.close) continue;
+    const out: DailyCandle[] = [];
+    for (let i = 0; i < ts.length; i++) {
+      const close = quote.close[i];
+      if (typeof close === 'number' && Number.isFinite(close) && close > 0) {
+        const high = typeof quote.high?.[i] === 'number' && quote.high[i]! > 0 ? quote.high[i]! : close;
+        const low = typeof quote.low?.[i] === 'number' && quote.low[i]! > 0 ? quote.low[i]! : close;
+        out.push({ ts: ts[i] * 1000, high, low, close });
+      }
     }
+    if (out.length >= 10) return out;
   }
-  return out.length >= 15 ? out : null;
+  return null;
+}
+
+async function fetchStooqSpot(ticker: string): Promise<number | null> {
+  const slug = `${ticker.toLowerCase()}.us`;
+  const csv = await fetchTextWithTimeout(
+    `https://stooq.com/q/l/?s=${encodeURIComponent(slug)}&f=sd2t2ohlcv&h&e=csv`,
+    4500,
+  );
+  if (!csv) return null;
+  const lines = csv.trim().split(/\r?\n/);
+  if (lines.length < 2) return null;
+  const cols = lines[1].split(',');
+  const close = Number(cols[6]);
+  return Number.isFinite(close) && close > 0 ? close : null;
 }
 
 async function fetchDefiLlamaPrices(coins: string[]): Promise<Record<string, number>> {
   const res = await fetchJsonWithTimeout<{ coins?: Record<string, { price?: number }> }>(
     `https://coins.llama.fi/prices/current/${coins.join(',')}`,
-    5500,
+    5000,
   );
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(res?.coins ?? {})) {
@@ -254,12 +292,127 @@ async function fetchDefiLlamaPrices(coins: string[]): Promise<Record<string, num
   return out;
 }
 
+async function fetchDefiLlamaPercentages(coins: string[], period: '24h' | '7d'): Promise<Record<string, number>> {
+  const res = await fetchJsonWithTimeout<{ coins?: Record<string, number> }>(
+    `https://coins.llama.fi/percentage/${coins.join(',')}?period=${period}`,
+    4500,
+  );
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(res?.coins ?? {})) {
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+  }
+  return out;
+}
+
+async function fetchCoinGeckoSimplePrices(ids: string[]): Promise<Record<string, number>> {
+  const res = await fetchJsonWithTimeout<Record<string, { usd?: number }>>(
+    `https://api.coingecko.com/api/v3/simple/price?ids=${ids.join(',')}&vs_currencies=usd`,
+    5000,
+  );
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(res ?? {})) {
+    if (typeof v?.usd === 'number' && v.usd > 0) out[k] = v.usd;
+  }
+  return out;
+}
+
+async function fetchJupiterPrices(mints: string[]): Promise<Record<string, number>> {
+  const res = await fetchJsonWithTimeout<{ data?: Record<string, { price?: string | number }> }>(
+    `https://api.jup.ag/price/v2?ids=${mints.join(',')}`,
+    4500,
+  );
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(res?.data ?? {})) {
+    const p = Number(v?.price);
+    if (Number.isFinite(p) && p > 0) out[k] = p;
+  }
+  return out;
+}
+
+/**
+ * Fetches live Arbitrum Aave V3 USDC variable borrow APY:
+ * 1) Primary: Arbitrum One public RPC on-chain `getReserveData(USDC)` (100% live, zero paywall)
+ * 2) Secondary: DefiLlama yields API
+ * Returns null / 'UNAVAILABLE' on failure — NEVER a hardcoded rate.
+ */
+async function fetchAaveArbitrumUsdcBorrowApy(): Promise<{
+  apy: number | null;
+  source: 'ONCHAIN_RPC' | 'DEFILLAMA_LIVE' | 'UNAVAILABLE';
+}> {
+  const rpcUrls = [
+    'https://arb1.arbitrum.io/rpc',
+    'https://arbitrum-one-rpc.publicnode.com',
+  ];
+  const callPayload = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'eth_call',
+    params: [
+      {
+        to: '0x794a61358D6845594F94dc1DB02A252b5b4814aD', // Aave V3 Pool on Arbitrum One
+        // getReserveData(0xaf88d065e77c8cC2239327C5EDb3A432268e5831) — Native Arbitrum USDC
+        data: '0x35ea6a75000000000000000000000000af88d065e77c8cc2239327c5edb3a432268e5831',
+      },
+      'latest',
+    ],
+  });
+
+  for (const rpc of rpcUrls) {
+    const rpcRes = await fetchJsonWithTimeout<{ result?: string }>(rpc, 4000, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: callPayload,
+    });
+    if (rpcRes?.result && rpcRes.result.startsWith('0x') && rpcRes.result.length >= 2 + 64 * 5) {
+      try {
+        const hex = rpcRes.result.slice(2);
+        const varBorrowRay = BigInt('0x' + hex.slice(64 * 4, 64 * 5));
+        const apr = Number(varBorrowRay) / 1e27;
+        const apy = (Math.pow(1 + apr / 31536000, 31536000) - 1) * 100;
+        if (Number.isFinite(apy) && apy >= 0 && apy < 200) {
+          return { apy: Number(apy.toFixed(2)), source: 'ONCHAIN_RPC' };
+        }
+      } catch {
+        // try next RPC
+      }
+    }
+  }
+
+  interface LlamaPoolRow {
+    project?: string;
+    chain?: string;
+    symbol?: string;
+    apyBaseBorrow?: number | null;
+    apyBorrow?: number | null;
+  }
+  const pickBestApy = (rows: LlamaPoolRow[] | undefined): number | null => {
+    if (!Array.isArray(rows)) return null;
+    const matches = rows.filter(
+      (r) =>
+        (r.project ?? '').toLowerCase() === 'aave-v3' &&
+        (r.chain ?? '').toLowerCase() === 'arbitrum' &&
+        (r.symbol ?? '').toUpperCase().startsWith('USDC'),
+    );
+    const exact = matches.find((m) => (m.symbol ?? '').toUpperCase() === 'USDC') ?? matches[0];
+    const raw = exact?.apyBaseBorrow ?? exact?.apyBorrow ?? null;
+    return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw < 200
+      ? Number(raw.toFixed(2))
+      : null;
+  };
+
+  const poolsData = await fetchJsonWithTimeout<{ data?: LlamaPoolRow[] }>('https://yields.llama.fi/pools', 4500);
+  const fallbackApy = pickBestApy(poolsData?.data);
+  if (fallbackApy !== null) return { apy: fallbackApy, source: 'DEFILLAMA_LIVE' };
+
+  return { apy: null, source: 'UNAVAILABLE' };
+}
+
 async function fetchHyperliquidHypeDaily(): Promise<DailyCandle[] | null> {
   const now = Date.now();
   const startTime = now - 730 * 86400 * 1000;
   const res = await fetchJsonWithTimeout<Array<{ t: number; h: string; l: string; c: string }>>(
     'https://api.hyperliquid.xyz/info',
-    6000,
+    5000,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -283,12 +436,17 @@ function buildAssetMetrics(
   source: string,
   backupPriceUsd?: number | null,
   overrideSpotUsd?: number | null,
+  fallbackChange24h?: number | null,
+  fallbackChange7d?: number | null,
 ): AssetMarketMetrics {
-  const spot = overrideSpotUsd && overrideSpotUsd > 0
-    ? overrideSpotUsd
-    : candles && candles.length > 0
-      ? candles[candles.length - 1].close
-      : null;
+  const spot =
+    overrideSpotUsd && overrideSpotUsd > 0
+      ? overrideSpotUsd
+      : candles && candles.length > 0
+        ? candles[candles.length - 1].close
+        : backupPriceUsd && backupPriceUsd > 0
+          ? backupPriceUsd
+          : null;
 
   if (!spot || !Number.isFinite(spot) || spot <= 0) {
     return {
@@ -304,19 +462,18 @@ function buildAssetMetrics(
       alt_btc_90d_low: null,
       source,
       sanity_ok: false,
-      sanity_reason: `Chýba alebo je nulová cena pre ${symbol}`,
+      sanity_reason: `Chýba živá cena pre ${symbol}`,
     };
   }
 
   const closes = candles ? candles.map((c) => c.close) : [];
   const prev1 = closes.length >= 2 ? closes[closes.length - 2] : null;
   const prev7 = closes.length >= 8 ? closes[closes.length - 8] : null;
-  const change24h = prev1 && prev1 > 0 ? ((spot - prev1) / prev1) * 100 : null;
-  const change7d = prev7 && prev7 > 0 ? ((spot - prev7) / prev7) * 100 : null;
+  const change24h = prev1 && prev1 > 0 ? ((spot - prev1) / prev1) * 100 : (fallbackChange24h ?? null);
+  const change7d = prev7 && prev7 > 0 ? ((spot - prev7) / prev7) * 100 : (fallbackChange7d ?? null);
   const atr14 = candles ? computeAtr14(candles) : null;
   const volPct = computeDailyVolatilityPct(closes, 30);
 
-  // Build ALT/BTC daily series up to 730 days
   const ratioSeries: number[] = [];
   if (candles) {
     const recent = candles.slice(-730);
@@ -330,11 +487,13 @@ function buildAssetMetrics(
   }
   const currentRatio = btcPriceUsd > 0 ? spot / btcPriceUsd : null;
   const pct2y = currentRatio !== null && ratioSeries.length >= 30 ? percentileRank(ratioSeries, currentRatio) : null;
-  const sma20w = ratioSeries.length >= 140 ? computeSma(ratioSeries, 140) : computeSma(ratioSeries, Math.min(ratioSeries.length, 60));
+  const sma20w =
+    ratioSeries.length >= 140
+      ? computeSma(ratioSeries, 140)
+      : computeSma(ratioSeries, Math.min(ratioSeries.length, 60));
   const last90 = ratioSeries.slice(-90);
   const low90d = last90.length >= 10 ? Math.min(...last90) : null;
 
-  // Sanity check: > +-50% 24h move must be confirmed by backup API
   let sanityOk = true;
   let sanityReason: string | null = null;
   if (change24h !== null && Math.abs(change24h) > 50) {
@@ -367,6 +526,14 @@ function buildAssetMetrics(
   };
 }
 
+// Solana xStocks canonical mint addresses
+const XSTOCK_MINTS = {
+  MSTRx: 'XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ',
+  SPYx: 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W',
+  'BRK.Bx': 'Xs6B6zawENwAbWVi7w92rjazLuAr5Az59qgWKcNb45x',
+  GLDx: 'Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re',
+};
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -375,6 +542,7 @@ Deno.serve(async (req) => {
   try {
     let mstrBtcHoldings = 580955;
     let mstrDilutedShares = 305000000;
+    let activeSymbols: string[] = [];
     if (req.method === 'POST') {
       try {
         const body = await req.json();
@@ -384,12 +552,14 @@ Deno.serve(async (req) => {
         if (typeof body?.mstr_diluted_shares === 'number' && body.mstr_diluted_shares > 0) {
           mstrDilutedShares = body.mstr_diluted_shares;
         }
+        if (Array.isArray(body?.active_symbols)) {
+          activeSymbols = body.active_symbols.map(String);
+        }
       } catch {
         // empty body is fine
       }
     }
 
-    // 1. Fetch BTC >= 4.5Y daily history (1800 days)
     const btcCandles =
       (await fetchBinanceDaily('BTCUSDT', 1800)) ??
       (await fetchCryptoCompareDaily('BTC', 1800));
@@ -397,7 +567,7 @@ Deno.serve(async (req) => {
     if (!btcCandles || btcCandles.length < 200) {
       return new Response(
         JSON.stringify({
-          error: 'Nepodarilo sa načítať historické dáta BTC z verejných API.',
+          error: 'Nepodarilo sa načítať historické dáta BTC z verejných API (Binance/CryptoCompare).',
           sanity_status: 'VERIFY_DATA',
         }),
         { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
@@ -419,17 +589,53 @@ Deno.serve(async (req) => {
     const weeklyRsiSeries = computeRsiSeries(btcWeeklyCloses, 14);
     const btcWeeklyRsi = weeklyRsiSeries.length > 0 ? weeklyRsiSeries[weeklyRsiSeries.length - 1] : 50;
 
-    // 4-year rolling series for Cycle Engine percentiles (208 weeks)
     const ratio200wSeries: number[] = [];
     for (let i = Math.max(200, btcWeeklyCloses.length - 208); i < btcWeeklyCloses.length; i++) {
       const smaAtI = computeSma(btcWeeklyCloses.slice(0, i + 1), 200);
-      if (smaAtI && smaAtI > 0) {
-        ratio200wSeries.push(btcWeeklyCloses[i] / smaAtI);
-      }
+      if (smaAtI && smaAtI > 0) ratio200wSeries.push(btcWeeklyCloses[i] / smaAtI);
     }
     const rsi4ySeries = weeklyRsiSeries.slice(-208);
 
-    // 2. Fetch parallel live datasets: altcoins, stocks/gold, DefiLlama backups, F&G, Realized Price
+    const includeOptional = activeSymbols.length === 0;
+    const needUni = includeOptional || activeSymbols.includes('UNI');
+    const needNear = includeOptional || activeSymbols.includes('NEAR');
+    const needBmnr = includeOptional || activeSymbols.includes('BMNR');
+
+    const llamaCoinKeys = [
+      'coingecko:bitcoin',
+      'coingecko:wrapped-bitcoin',
+      'coingecko:ethereum',
+      'ethereum:0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0',
+      'coingecko:wrapped-steth',
+      'coingecko:solana',
+      'coingecko:aave',
+      'coingecko:chainlink',
+      'coingecko:hyperliquid',
+      'coingecko:pendle',
+      'coingecko:render-token',
+      'coingecko:uniswap',
+      'coingecko:near',
+      'ethereum:0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD',
+      'coingecko:susds',
+      `solana:${XSTOCK_MINTS.MSTRx}`,
+      `solana:${XSTOCK_MINTS.SPYx}`,
+      `solana:${XSTOCK_MINTS['BRK.Bx']}`,
+      `solana:${XSTOCK_MINTS.GLDx}`,
+      'coingecko:microstrategy-xstock',
+      'coingecko:sp500-xstock',
+      'coingecko:berkshire-hathaway-xstock',
+      'coingecko:gold-xstock',
+      'coingecko:bitmine-xstock',
+    ];
+
+    const rwaPctKeys = [
+      'coingecko:microstrategy-xstock',
+      'coingecko:sp500-xstock',
+      'coingecko:berkshire-hathaway-xstock',
+      'coingecko:gold-xstock',
+      'coingecko:bitmine-xstock',
+    ];
+
     const [
       ethCandles,
       solCandles,
@@ -438,13 +644,20 @@ Deno.serve(async (req) => {
       pendleCandles,
       renderCandles,
       hypeCandles,
+      uniCandles,
+      nearCandles,
+      bmnrCandles,
       mstrCandles,
       gldCandles,
       spyCandles,
       brkCandles,
       llamaPrices,
+      rwaPct24h,
+      rwaPct7d,
+      cgPrices,
       fngRes,
       realizedRes,
+      aaveBorrowRes,
     ] = await Promise.all([
       fetchBinanceDaily('ETHUSDT', 740).then((r) => r ?? fetchCryptoCompareDaily('ETH', 740)),
       fetchBinanceDaily('SOLUSDT', 740).then((r) => r ?? fetchCryptoCompareDaily('SOL', 740)),
@@ -453,33 +666,62 @@ Deno.serve(async (req) => {
       fetchBinanceDaily('PENDLEUSDT', 740).then((r) => r ?? fetchCryptoCompareDaily('PENDLE', 740)),
       fetchBinanceDaily('RENDERUSDT', 740).then((r) => r ?? fetchCryptoCompareDaily('RENDER', 740)),
       fetchHyperliquidHypeDaily(),
+      needUni ? fetchBinanceDaily('UNIUSDT', 740).then((r) => r ?? fetchCryptoCompareDaily('UNI', 740)) : Promise.resolve(null),
+      needNear ? fetchBinanceDaily('NEARUSDT', 740).then((r) => r ?? fetchCryptoCompareDaily('NEAR', 740)) : Promise.resolve(null),
+      needBmnr ? fetchYahooDaily('BMNR') : Promise.resolve(null),
       fetchYahooDaily('MSTR'),
       fetchYahooDaily('GLD'),
       fetchYahooDaily('SPY'),
       fetchYahooDaily('BRK-B'),
-      fetchDefiLlamaPrices([
-        'coingecko:bitcoin',
-        'coingecko:ethereum',
-        'ethereum:0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', // wstETH
-        'coingecko:solana',
-        'coingecko:aave',
-        'coingecko:chainlink',
-        'coingecko:hyperliquid',
-        'coingecko:pendle',
-        'coingecko:render-token',
-        'ethereum:0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD', // sUSDS
+      fetchDefiLlamaPrices(llamaCoinKeys),
+      fetchDefiLlamaPercentages(rwaPctKeys, '24h'),
+      fetchDefiLlamaPercentages(rwaPctKeys, '7d'),
+      fetchCoinGeckoSimplePrices([
+        'bitcoin',
+        'wrapped-steth',
+        'solana',
+        'aave',
+        'chainlink',
+        'hyperliquid',
+        'pendle',
+        'render-token',
+        'uniswap',
+        'near',
+        'susds',
+        'microstrategy-xstock',
+        'sp500-xstock',
+        'berkshire-hathaway-xstock',
+        'gold-xstock',
+        'bitmine-xstock',
       ]),
       fetchJsonWithTimeout<{ data?: Array<{ value?: string }> }>('https://api.alternative.me/fng/?limit=1', 4500),
       fetchJsonWithTimeout<Array<{ realizedPrice?: string | number }> | { realizedPrice?: string | number }>(
         'https://bitcoin-data.com/v1/realized-price/1',
         4000,
       ),
+      fetchAaveArbitrumUsdcBorrowApy(),
     ]);
+
+    // Tertiary fallback for any missing RWA symbol: Jupiter Price v2 + Stooq CSV
+    const missingRwa =
+      (!mstrCandles && !llamaPrices[`solana:${XSTOCK_MINTS.MSTRx}`] && !cgPrices['microstrategy-xstock']) ||
+      (!spyCandles && !llamaPrices[`solana:${XSTOCK_MINTS.SPYx}`] && !cgPrices['sp500-xstock']) ||
+      (!brkCandles && !llamaPrices[`solana:${XSTOCK_MINTS['BRK.Bx']}`] && !cgPrices['berkshire-hathaway-xstock']) ||
+      (!gldCandles && !llamaPrices[`solana:${XSTOCK_MINTS.GLDx}`] && !cgPrices['gold-xstock']);
+
+    const [jupPrices, stooqMstr, stooqSpy, stooqBrk, stooqGld] = missingRwa
+      ? await Promise.all([
+          fetchJupiterPrices(Object.values(XSTOCK_MINTS)),
+          fetchStooqSpot('MSTR'),
+          fetchStooqSpot('SPY'),
+          fetchStooqSpot('BRK-B'),
+          fetchStooqSpot('GLD'),
+        ])
+      : [{}, null, null, null, null];
 
     const fearGreedIndex = Number(fngRes?.data?.[0]?.value ?? NaN);
     const validFng = Number.isFinite(fearGreedIndex) ? Math.round(fearGreedIndex) : null;
 
-    // Parse Realized Price with automatic 200W SMA fallback
     let realizedPrice: number | null = null;
     if (Array.isArray(realizedRes) && realizedRes[0]?.realizedPrice !== undefined) {
       const parsed = Number(realizedRes[0].realizedPrice);
@@ -491,8 +733,11 @@ Deno.serve(async (req) => {
     const mvrvSource: 'ONCHAIN' | 'FALLBACK_200WSMA' = realizedPrice ? 'ONCHAIN' : 'FALLBACK_200WSMA';
     const effectiveRealizedPrice = realizedPrice ?? btc200wSma;
 
-    // wstETH: scale ETH daily candles by live wstETH/ETH ratio so 2Y ratio & ATR are accurate
-    const wstEthSpot = llamaPrices['ethereum:0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0'] ?? null;
+    const wstEthSpot =
+      llamaPrices['ethereum:0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0'] ??
+      llamaPrices['coingecko:wrapped-steth'] ??
+      cgPrices['wrapped-steth'] ??
+      null;
     const ethSpot = llamaPrices['coingecko:ethereum'] ?? ethCandles?.[ethCandles.length - 1]?.close ?? null;
     const wstRatio = wstEthSpot && ethSpot && ethSpot > 0 ? wstEthSpot / ethSpot : null;
     const wstEthCandles =
@@ -505,22 +750,123 @@ Deno.serve(async (req) => {
           }))
         : null;
 
-    const susdsSpot = llamaPrices['ethereum:0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD'] ?? null;
+    const susdsSpot =
+      llamaPrices['ethereum:0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD'] ??
+      llamaPrices['coingecko:susds'] ??
+      cgPrices['susds'] ??
+      null;
+
+    const resolveRwaSpot = (
+      candles: DailyCandle[] | null,
+      mint: string | null,
+      cgId: string,
+      stooq: number | null,
+      yahooLabel: string,
+    ): { spot: number | null; source: string; backup: number | null } => {
+      const llamaMint = mint ? llamaPrices[`solana:${mint}`] ?? null : null;
+      const llamaCg = llamaPrices[`coingecko:${cgId}`] ?? null;
+      const cg = cgPrices[cgId] ?? null;
+      const jup = mint ? (jupPrices as Record<string, number>)[mint] ?? null : null;
+      if (candles && candles.length > 0) {
+        return { spot: candles[candles.length - 1].close, source: yahooLabel, backup: llamaMint ?? llamaCg ?? cg };
+      }
+      if (llamaMint) return { spot: llamaMint, source: 'DefiLlama (Solana xStock)', backup: cg ?? jup };
+      if (llamaCg) return { spot: llamaCg, source: 'DefiLlama (xStock)', backup: cg ?? jup };
+      if (cg) return { spot: cg, source: 'CoinGecko (xStock)', backup: jup ?? stooq };
+      if (jup) return { spot: jup, source: 'Jupiter v2', backup: stooq };
+      if (stooq) return { spot: stooq, source: 'Stooq CSV', backup: null };
+      return { spot: null, source: yahooLabel, backup: null };
+    };
+
+    const mstrResolved = resolveRwaSpot(mstrCandles, XSTOCK_MINTS.MSTRx, 'microstrategy-xstock', stooqMstr, 'Yahoo Finance (MSTR)');
+    const spyResolved = resolveRwaSpot(spyCandles, XSTOCK_MINTS.SPYx, 'sp500-xstock', stooqSpy, 'Yahoo Finance (SPY)');
+    const brkResolved = resolveRwaSpot(brkCandles, XSTOCK_MINTS['BRK.Bx'], 'berkshire-hathaway-xstock', stooqBrk, 'Yahoo Finance (BRK-B)');
+    const gldResolved = resolveRwaSpot(gldCandles, XSTOCK_MINTS.GLDx, 'gold-xstock', stooqGld, 'Yahoo Finance (GLD)');
+    const bmnrResolved = resolveRwaSpot(bmnrCandles, null, 'bitmine-xstock', null, 'Yahoo Finance (BMNR)');
 
     const assets: Record<string, AssetMarketMetrics> = {
-      BTC: buildAssetMetrics('BTC', btcCandles, btcMapByDay, btcPriceUsd, 'Binance/CryptoCompare', llamaPrices['coingecko:bitcoin']),
-      MSTRx: buildAssetMetrics('MSTRx', mstrCandles, btcMapByDay, btcPriceUsd, 'Yahoo Finance (MSTR)'),
-      wstETH: buildAssetMetrics('wstETH', wstEthCandles, btcMapByDay, btcPriceUsd, 'DefiLlama + ETH', wstEthSpot, wstEthSpot),
-      SOL: buildAssetMetrics('SOL', solCandles, btcMapByDay, btcPriceUsd, 'Binance/CryptoCompare', llamaPrices['coingecko:solana']),
-      AAVE: buildAssetMetrics('AAVE', aaveCandles, btcMapByDay, btcPriceUsd, 'Binance/CryptoCompare', llamaPrices['coingecko:aave']),
-      LINK: buildAssetMetrics('LINK', linkCandles, btcMapByDay, btcPriceUsd, 'Binance/CryptoCompare', llamaPrices['coingecko:chainlink']),
-      HYPE: buildAssetMetrics('HYPE', hypeCandles, btcMapByDay, btcPriceUsd, 'Hyperliquid + DefiLlama', llamaPrices['coingecko:hyperliquid'], llamaPrices['coingecko:hyperliquid'] ?? undefined),
-      PENDLE: buildAssetMetrics('PENDLE', pendleCandles, btcMapByDay, btcPriceUsd, 'Binance/CryptoCompare', llamaPrices['coingecko:pendle']),
-      RENDER: buildAssetMetrics('RENDER', renderCandles, btcMapByDay, btcPriceUsd, 'Binance/CryptoCompare', llamaPrices['coingecko:render-token']),
-      sUSDS: buildAssetMetrics('sUSDS', susdsSpot ? [{ ts: Date.now(), high: susdsSpot, low: susdsSpot, close: susdsSpot }] : null, btcMapByDay, btcPriceUsd, 'DefiLlama (sUSDS)', susdsSpot, susdsSpot),
-      GLDx: buildAssetMetrics('GLDx', gldCandles, btcMapByDay, btcPriceUsd, 'Yahoo Finance (GLD)'),
-      SPYx: buildAssetMetrics('SPYx', spyCandles, btcMapByDay, btcPriceUsd, 'Yahoo Finance (SPY)'),
-      'BRK.Bx': buildAssetMetrics('BRK.Bx', brkCandles, btcMapByDay, btcPriceUsd, 'Yahoo Finance (BRK-B)'),
+      BTC: buildAssetMetrics('BTC', btcCandles, btcMapByDay, btcPriceUsd, 'Binance Vision', llamaPrices['coingecko:bitcoin'] ?? cgPrices.bitcoin),
+      MSTRx: buildAssetMetrics(
+        'MSTRx',
+        mstrCandles,
+        btcMapByDay,
+        btcPriceUsd,
+        mstrResolved.source,
+        mstrResolved.backup,
+        mstrResolved.spot,
+        rwaPct24h['coingecko:microstrategy-xstock'] ?? null,
+        rwaPct7d['coingecko:microstrategy-xstock'] ?? null,
+      ),
+      wstETH: buildAssetMetrics('wstETH', wstEthCandles, btcMapByDay, btcPriceUsd, 'DefiLlama + ETH', cgPrices['wrapped-steth'], wstEthSpot),
+      SOL: buildAssetMetrics('SOL', solCandles, btcMapByDay, btcPriceUsd, solCandles ? 'Binance Vision' : 'DefiLlama/CoinGecko', llamaPrices['coingecko:solana'] ?? cgPrices.solana),
+      AAVE: buildAssetMetrics('AAVE', aaveCandles, btcMapByDay, btcPriceUsd, aaveCandles ? 'Binance Vision' : 'DefiLlama/CoinGecko', llamaPrices['coingecko:aave'] ?? cgPrices.aave),
+      LINK: buildAssetMetrics('LINK', linkCandles, btcMapByDay, btcPriceUsd, linkCandles ? 'Binance Vision' : 'DefiLlama/CoinGecko', llamaPrices['coingecko:chainlink'] ?? cgPrices.chainlink),
+      HYPE: buildAssetMetrics(
+        'HYPE',
+        hypeCandles,
+        btcMapByDay,
+        btcPriceUsd,
+        hypeCandles ? 'Hyperliquid (HyperCore)' : 'DefiLlama/CoinGecko',
+        llamaPrices['coingecko:hyperliquid'] ?? cgPrices.hyperliquid,
+        llamaPrices['coingecko:hyperliquid'] ?? cgPrices.hyperliquid ?? undefined,
+      ),
+      PENDLE: buildAssetMetrics('PENDLE', pendleCandles, btcMapByDay, btcPriceUsd, pendleCandles ? 'Binance Vision' : 'DefiLlama/CoinGecko', llamaPrices['coingecko:pendle'] ?? cgPrices.pendle),
+      RENDER: buildAssetMetrics('RENDER', renderCandles, btcMapByDay, btcPriceUsd, renderCandles ? 'Binance Vision' : 'DefiLlama/CoinGecko', llamaPrices['coingecko:render-token'] ?? cgPrices['render-token']),
+      UNI: buildAssetMetrics('UNI', uniCandles, btcMapByDay, btcPriceUsd, uniCandles ? 'Binance Vision' : 'DefiLlama/CoinGecko', llamaPrices['coingecko:uniswap'] ?? cgPrices.uniswap),
+      NEAR: buildAssetMetrics('NEAR', nearCandles, btcMapByDay, btcPriceUsd, nearCandles ? 'Binance Vision' : 'DefiLlama/CoinGecko', llamaPrices['coingecko:near'] ?? cgPrices.near),
+      BMNR: buildAssetMetrics(
+        'BMNR',
+        bmnrCandles,
+        btcMapByDay,
+        btcPriceUsd,
+        bmnrResolved.source,
+        bmnrResolved.backup,
+        bmnrResolved.spot,
+        rwaPct24h['coingecko:bitmine-xstock'] ?? null,
+        rwaPct7d['coingecko:bitmine-xstock'] ?? null,
+      ),
+      sUSDS: buildAssetMetrics(
+        'sUSDS',
+        susdsSpot ? [{ ts: Date.now(), high: susdsSpot, low: susdsSpot, close: susdsSpot }] : null,
+        btcMapByDay,
+        btcPriceUsd,
+        'DefiLlama (sUSDS)',
+        cgPrices.susds ?? susdsSpot,
+        susdsSpot,
+      ),
+      GLDx: buildAssetMetrics(
+        'GLDx',
+        gldCandles,
+        btcMapByDay,
+        btcPriceUsd,
+        gldResolved.source,
+        gldResolved.backup,
+        gldResolved.spot,
+        rwaPct24h['coingecko:gold-xstock'] ?? null,
+        rwaPct7d['coingecko:gold-xstock'] ?? null,
+      ),
+      SPYx: buildAssetMetrics(
+        'SPYx',
+        spyCandles,
+        btcMapByDay,
+        btcPriceUsd,
+        spyResolved.source,
+        spyResolved.backup,
+        spyResolved.spot,
+        rwaPct24h['coingecko:sp500-xstock'] ?? null,
+        rwaPct7d['coingecko:sp500-xstock'] ?? null,
+      ),
+      'BRK.Bx': buildAssetMetrics(
+        'BRK.Bx',
+        brkCandles,
+        btcMapByDay,
+        btcPriceUsd,
+        brkResolved.source,
+        brkResolved.backup,
+        brkResolved.spot,
+        rwaPct24h['coingecko:berkshire-hathaway-xstock'] ?? null,
+        rwaPct7d['coingecko:berkshire-hathaway-xstock'] ?? null,
+      ),
     };
 
     const mstrSpot = assets.MSTRx.price_usd;
@@ -529,22 +875,32 @@ Deno.serve(async (req) => {
         ? (mstrSpot * mstrDilutedShares) / (mstrBtcHoldings * btcPriceUsd)
         : null;
 
+    const optionalSet = new Set(['UNI', 'NEAR', 'BMNR']);
     const sanityWarnings: string[] = [];
+    const sources: Record<string, string> = {};
+    let fetchedCount = 0;
+    let totalActiveCount = 0;
+    let criticalAnomaly = false;
+
     for (const metric of Object.values(assets)) {
+      if (metric.price_usd && metric.price_usd > 0) {
+        sources[metric.symbol] = metric.source;
+      }
+      if (optionalSet.has(metric.symbol) && !activeSymbols.includes(metric.symbol)) continue;
+      totalActiveCount++;
+      if (metric.price_usd && metric.price_usd > 0) fetchedCount++;
       if (!metric.sanity_ok && metric.sanity_reason) {
         sanityWarnings.push(`${metric.symbol}: ${metric.sanity_reason}`);
+        if (metric.sanity_reason.includes('Anomália >50 %')) criticalAnomaly = true;
       }
     }
     if (validFng === null) {
       sanityWarnings.push('Fear & Greed Index dočasne nedostupný (Alternative.me).');
     }
 
-    const coreCriticalBroken = !assets.BTC.sanity_ok;
-    const sanityStatus: 'OK' | 'STALE' | 'VERIFY_DATA' = coreCriticalBroken
-      ? 'VERIFY_DATA'
-      : sanityWarnings.length > 0
-        ? 'VERIFY_DATA'
-        : 'OK';
+    // Secondary warnings never abort or lock weekly order computation; only missing BTC or systemic outage does.
+    const coreCriticalBroken = !assets.BTC.sanity_ok || fetchedCount < Math.ceil(totalActiveCount * 0.5) || criticalAnomaly;
+    const sanityStatus: 'OK' | 'STALE' | 'VERIFY_DATA' = coreCriticalBroken ? 'VERIFY_DATA' : 'OK';
 
     const nowIso = new Date().toISOString();
     const nasdaqOpen = isUsEquityMarketOpen();
@@ -552,6 +908,7 @@ Deno.serve(async (req) => {
     const cacheRow = {
       id: 'latest',
       updated_at: nowIso,
+      fetched_at: nowIso,
       btc_price_usd: btcPriceUsd,
       btc_200w_sma: btc200wSma,
       btc_50w_sma: btc50wSma,
@@ -562,6 +919,8 @@ Deno.serve(async (req) => {
       mvrv_source: mvrvSource,
       fear_greed_index: validFng,
       mstr_mnav: mstrMnav,
+      aave_usdc_borrow_apy: aaveBorrowRes.apy,
+      aave_apy_source: aaveBorrowRes.source,
       nasdaq_open: nasdaqOpen,
       sanity_status: sanityStatus,
       sanity_warnings: sanityWarnings,
@@ -574,7 +933,14 @@ Deno.serve(async (req) => {
       },
     };
 
-    // Persist to Supabase market_cache if service role key is configured
+    const diagnostics = {
+      sources,
+      fetched_count: fetchedCount,
+      total_count: totalActiveCount,
+      warnings: sanityWarnings,
+      aave_apy_source: aaveBorrowRes.source,
+    };
+
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (supabaseUrl && serviceRoleKey) {
@@ -582,11 +948,18 @@ Deno.serve(async (req) => {
         const admin = createClient(supabaseUrl, serviceRoleKey);
         await admin.from('market_cache').upsert(cacheRow, { onConflict: 'id' });
       } catch {
-        // Non-fatal if table migration not yet pushed
+        // Non-fatal if optional column migration hasn't been applied yet
+        try {
+          const admin = createClient(supabaseUrl, serviceRoleKey);
+          const { aave_usdc_borrow_apy: _a, aave_apy_source: _b, fetched_at: _c, ...legacyRow } = cacheRow;
+          await admin.from('market_cache').upsert(legacyRow, { onConflict: 'id' });
+        } catch {
+          // ignore
+        }
       }
     }
 
-    return new Response(JSON.stringify(cacheRow), {
+    return new Response(JSON.stringify({ ...cacheRow, diagnostics }), {
       status: 200,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

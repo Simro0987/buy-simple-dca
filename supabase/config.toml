@@ -27,3 +27,13 @@ verify_jwt = false
 [functions.sync-market-data]
 verify_jwt = false
 
+[functions.run-security-sentinel]
+verify_jwt = false
+
+[functions.send-telegram-alert]
+verify_jwt = false
+
+[functions.generate-ai-briefing]
+verify_jwt = true
+
+

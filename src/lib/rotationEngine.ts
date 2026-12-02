@@ -1,7 +1,8 @@
 import {
-  DCA_ASSETS,
+  ALL_DCA_ASSETS,
   VAULT_ASSETS,
   isVaultAsset,
+  resolveActiveDcaAssets,
   type AdvisorAssetDef,
   type AdvisorSymbol,
   type AdvisorTransaction,
@@ -9,6 +10,7 @@ import {
   type SystemState,
 } from '@/lib/advisorAssets';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
+import { computeCoreBtcEquity } from '@/lib/leverageEngine';
 
 export const COLD_STORAGE_BATCH_USD = 1000;
 export const CORE_BTC_COLD_TARGET_PCT = 67;
@@ -23,6 +25,8 @@ export interface PortfolioHoldingRow {
   valueUsd: number;
   valueBtc: number;
   shareOfDcaPct: number;
+  avgCostUsd: number | null;
+  pnlUsdPct: number | null;
   avgCostBtc: number | null;
   gainVsBtcPct: number | null;
   weeksHeld: number;
@@ -44,14 +48,21 @@ export interface RotationTriggerItem {
 export interface CoreBtcCustodyStatus {
   coldStorageBtc: number;
   arbWbtc: number;
-  totalCoreBtc: number;
+  debtInBtc: number;
+  netAaveBtc: number;
+  netCoreBtc: number;
+  grossCoreBtc: number;
+  totalCoreBtc: number; // equals netCoreBtc (true Net Equity)
   coldStorageUsd: number;
   arbWbtcUsd: number;
-  totalCoreUsd: number;
+  netAaveUsd: number;
+  netCoreUsd: number;
+  totalCoreUsd: number; // equals netCoreUsd (true Net Equity)
   coldSharePct: number;
   arbSharePct: number;
   excessArbWbtc: number;
   excessArbWbtcUsd: number;
+  pendingColdStorageUsd: number;
   coldBatchProgressPct: number;
   coldBatchReady: boolean;
   skimAndLockAlert: boolean;
@@ -86,11 +97,12 @@ export function derivePortfolioAndRotations(
   market: MarketCache | null,
   cycle: CycleEvaluationResult | null,
   now = new Date(),
+  activeSymbols?: readonly AdvisorSymbol[] | null,
 ): PortfolioAndRotationResult {
   const assetsMetrics = market?.payload?.assets;
   const btcPrice = market?.btc_price_usd ?? 0;
 
-  // 1. Compute quantities for all 13 assets strictly separating DCA from Vault
+  // 1. Compute quantities for all assets strictly separating DCA from Vault
   const qtyMap: Record<AdvisorSymbol, number> = {
     BTC: 0,
     MSTRx: Math.max(0, Number(state.initial_balances?.MSTRx ?? 0)),
@@ -101,19 +113,22 @@ export function derivePortfolioAndRotations(
     HYPE: Math.max(0, Number(state.initial_balances?.HYPE ?? 0)),
     PENDLE: Math.max(0, Number(state.initial_balances?.PENDLE ?? 0)),
     RENDER: Math.max(0, Number(state.initial_balances?.RENDER ?? 0)),
+    UNI: Math.max(0, Number(state.initial_balances?.UNI ?? 0)),
+    NEAR: Math.max(0, Number(state.initial_balances?.NEAR ?? 0)),
+    BMNR: Math.max(0, Number(state.initial_balances?.BMNR ?? 0)),
     sUSDS: Math.max(0, Number(state.initial_balances?.sUSDS ?? 0)),
     GLDx: Math.max(0, Number(state.initial_balances?.GLDx ?? 0)),
     SPYx: Math.max(0, Number(state.initial_balances?.SPYx ?? 0)),
     'BRK.Bx': Math.max(0, Number(state.initial_balances?.['BRK.Bx'] ?? 0)),
   };
 
-  // Cost basis in BTC & earliest buy date per non-BTC DCA asset
+  // Cost basis in BTC & USD + earliest buy date per DCA asset
   const btcCostQty: Partial<Record<AdvisorSymbol, { costBtc: number; qty: number; firstMs: number }>> = {};
+  const usdCostQty: Partial<Record<AdvisorSymbol, { costUsd: number; qty: number }>> = {};
 
   let benchmarkBtc = 0;
   let dcaTxInvestedUsd = 0;
 
-  // Sort chronologically for accurate average BTC cost & holding duration
   const sortedTxs = [...transactions].sort(
     (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
   );
@@ -127,6 +142,11 @@ export function derivePortfolioAndRotations(
 
     if (tx.tx_type === 'BUY_DCA' || tx.tx_type === 'BUY_LIMIT') {
       if (!isVaultAsset(sym)) {
+        const prevUsd = usdCostQty[sym] ?? { costUsd: 0, qty: 0 };
+        usdCostQty[sym] = {
+          costUsd: prevUsd.costUsd + totalUsd,
+          qty: prevUsd.qty + q,
+        };
         if (sym !== 'BTC') {
           qtyMap[sym] = Math.max(0, (qtyMap[sym] ?? 0) + q);
           const prev = btcCostQty[sym] ?? { costBtc: 0, qty: 0, firstMs: createdMs };
@@ -137,20 +157,32 @@ export function derivePortfolioAndRotations(
           };
         }
         const bench =
-          tx.benchmark_btc_qty > 0
-            ? tx.benchmark_btc_qty
+          typeof tx.benchmark_btc_qty === 'number' && Number.isFinite(tx.benchmark_btc_qty)
+            ? Math.max(0, tx.benchmark_btc_qty)
             : tx.btc_price_at_tx > 0
               ? totalUsd / tx.btc_price_at_tx
               : 0;
         benchmarkBtc += bench;
-        dcaTxInvestedUsd += totalUsd;
+        if (bench > 0) dcaTxInvestedUsd += totalUsd;
       } else {
-        // E.g. Core BTC redirected to sUSDS at S_BTC >= 72
+        // Core BTC redirected to sUSDS at S_BTC >= 72
         qtyMap[sym] = Math.max(0, (qtyMap[sym] ?? 0) + q);
       }
+    } else if (tx.tx_type === 'STAKING_YIELD') {
+      // Passive staking rewards increase real holdings & Alpha WITHOUT inflating benchmark cash deposits
+      if (sym !== 'BTC') {
+        qtyMap[sym] = Math.max(0, (qtyMap[sym] ?? 0) + Math.abs(q));
+      }
+    } else if (tx.tx_type === 'AAVE_REPAY') {
+      // Only add to benchmark if repaid from NEW external cash (benchmark_btc_qty > 0)
+      if (tx.benchmark_btc_qty > 0) {
+        benchmarkBtc += tx.benchmark_btc_qty;
+        dcaTxInvestedUsd += totalUsd;
+      }
+    } else if (tx.tx_type === 'AAVE_BOOST') {
+      // Pure leverage adjustment — never inflates benchmark_btc_qty
     } else if (tx.tx_type === 'ROTATE_TO_BTC') {
       if (sym !== 'BTC' && !isVaultAsset(sym)) {
-        // Positive quantity in ROTATE_TO_BTC represents rotated-out altcoin units (or signed)
         const soldQty = Math.abs(q);
         qtyMap[sym] = Math.max(0, (qtyMap[sym] ?? 0) - soldQty);
         const prev = btcCostQty[sym];
@@ -182,22 +214,43 @@ export function derivePortfolioAndRotations(
     }
   }
 
-  // Core BTC is strictly Cold Storage BTC + Arbitrum Aave V3 WBTC
-  const coldStorageBtc = Math.max(0, Number(state.cold_storage_btc || 0));
-  const arbWbtc = Math.max(0, Number(state.defi_collateral_wbtc || 0));
-  const totalCoreBtc = Number((coldStorageBtc + arbWbtc).toFixed(8));
-  qtyMap.BTC = totalCoreBtc;
+  // Core BTC Net Equity accounting (Phase 4.5 fix: subtract Aave V3 USDC debt!)
+  const equity = computeCoreBtcEquity({
+    coldStorageBtc: Number(state.cold_storage_btc || 0),
+    defiCollateralWbtc: Number(state.defi_collateral_wbtc || 0),
+    defiDebtUsdc: Number(state.defi_debt_usdc || 0),
+    btcPriceUsd: btcPrice,
+  });
 
-  // Build DCA holding rows (STRICTLY the 9 DCA assets — NEVER includes 4 Vault assets)
-  const rawDcaRows = DCA_ASSETS.map((asset) => {
+  // Core BTC quantity in DCA weights & 100% BTC Benchmark MUST be Net Equity (`netCoreBtc`)
+  qtyMap.BTC = equity.netCoreBtc;
+
+  // Determine which DCA assets to display: active DCA assets + any inactive asset that still has >0 balance
+  const resolvedActive = resolveActiveDcaAssets(activeSymbols ?? state.active_dca_symbols);
+  const activeSet = new Set<AdvisorSymbol>(resolvedActive.map((a) => a.symbol));
+  const displayedDcaAssets = ALL_DCA_ASSETS.filter(
+    (a) => activeSet.has(a.symbol) || (qtyMap[a.symbol] ?? 0) > 0,
+  );
+
+  // Build DCA holding rows (STRICTLY DCA assets — NEVER includes 4 Vault assets)
+  const rawDcaRows = displayedDcaAssets.map((asset) => {
     const quantity = Number((qtyMap[asset.symbol] ?? 0).toFixed(asset.symbol === 'BTC' ? 6 : 4));
     const m = assetsMetrics?.[asset.symbol];
     const priceUsd = asset.symbol === 'BTC' ? btcPrice : (m?.price_usd ?? 0);
-    const priceBtc = asset.symbol === 'BTC' ? 1 : (btcPrice > 0 && priceUsd > 0 ? priceUsd / btcPrice : 0);
-    const valueUsd = Number((quantity * priceUsd).toFixed(2));
-    const valueBtc = Number((btcPrice > 0 ? valueUsd / btcPrice : asset.symbol === 'BTC' ? quantity : 0).toFixed(6));
+    const priceBtc = asset.symbol === 'BTC' ? 1 : btcPrice > 0 && priceUsd > 0 ? priceUsd / btcPrice : 0;
+    const valueUsd = asset.symbol === 'BTC' ? equity.netCoreUsd : Number((quantity * priceUsd).toFixed(2));
+    const valueBtc =
+      asset.symbol === 'BTC'
+        ? Number(equity.netCoreBtc.toFixed(6))
+        : Number((btcPrice > 0 ? valueUsd / btcPrice : 0).toFixed(6));
 
     const cb = btcCostQty[asset.symbol];
+    const ucb = usdCostQty[asset.symbol];
+    const avgCostUsd = ucb && ucb.qty > 0 ? Number((ucb.costUsd / ucb.qty).toFixed(4)) : null;
+    const pnlUsdPct =
+      avgCostUsd && avgCostUsd > 0 && priceUsd > 0
+        ? Number((((priceUsd - avgCostUsd) / avgCostUsd) * 100).toFixed(1))
+        : null;
     const avgCostBtc = cb && cb.qty > 0 ? cb.costBtc / cb.qty : null;
     const gainVsBtcPct =
       avgCostBtc && avgCostBtc > 0 && priceBtc > 0
@@ -216,6 +269,8 @@ export function derivePortfolioAndRotations(
       valueUsd,
       valueBtc,
       shareOfDcaPct: 0,
+      avgCostUsd,
+      pnlUsdPct,
       avgCostBtc,
       gainVsBtcPct,
       weeksHeld,
@@ -239,40 +294,46 @@ export function derivePortfolioAndRotations(
   ) as Record<AdvisorSymbol, number>;
 
   const coreBtcSharePct = dcaSharesPct.BTC ?? 0;
-  const hasAnyDcaHoldings = totalDcaUsd > 0 || totalCoreBtc > 0;
+  const hasAnyDcaHoldings = totalDcaUsd > 0 || equity.netCoreBtc > 0 || equity.grossCoreBtc > 0;
 
-  // Core BTC Custody (67% Cold Storage / 33% Arbitrum WBTC)
-  const coldStorageUsd = Number((coldStorageBtc * btcPrice).toFixed(2));
-  const arbWbtcUsd = Number((arbWbtc * btcPrice).toFixed(2));
-  const totalCoreUsd = Number((totalCoreBtc * btcPrice).toFixed(2));
-  const coldSharePct = totalCoreBtc > 0 ? Number(((coldStorageBtc / totalCoreBtc) * 100).toFixed(1)) : 0;
-  const arbSharePct = totalCoreBtc > 0 ? Number(((arbWbtc / totalCoreBtc) * 100).toFixed(1)) : 0;
-
-  const targetArbWbtc = totalCoreBtc * (CORE_BTC_ARB_TARGET_PCT / 100);
-  const excessArbWbtc = Number(Math.max(0, arbWbtc - targetArbWbtc).toFixed(6));
+  // Core BTC Custody (67% Cold Storage / 33% Net Arbitrum Aave Equity)
+  const coldStorageUsd = Number((equity.coldStorageBtc * btcPrice).toFixed(2));
+  const targetArbNetBtc = equity.netCoreBtc * (CORE_BTC_ARB_TARGET_PCT / 100);
+  const excessArbWbtc = Number(Math.max(0, equity.netAaveBtc - targetArbNetBtc).toFixed(6));
   const excessArbWbtcUsd = Number((excessArbWbtc * btcPrice).toFixed(2));
-  const coldBatchProgressPct = Number(Math.min(100, (excessArbWbtcUsd / COLD_STORAGE_BATCH_USD) * 100).toFixed(1));
-  const coldBatchReady = excessArbWbtcUsd >= COLD_STORAGE_BATCH_USD;
-  const skimAndLockAlert = totalCoreBtc > 0 && arbSharePct > CORE_BTC_ARB_SKIM_ALERT_PCT;
+  const pendingColdStorageUsd = Math.max(0, Number(state.pending_cold_storage_usd || 0));
+  const effectiveColdBatchUsd = Math.max(excessArbWbtcUsd, pendingColdStorageUsd);
+  const coldBatchProgressPct = Number(
+    Math.min(100, (effectiveColdBatchUsd / COLD_STORAGE_BATCH_USD) * 100).toFixed(1),
+  );
+  const coldBatchReady = effectiveColdBatchUsd >= COLD_STORAGE_BATCH_USD;
+  const skimAndLockAlert = equity.netCoreBtc > 0 && equity.aaveSharePct > CORE_BTC_ARB_SKIM_ALERT_PCT;
 
   const custody: CoreBtcCustodyStatus = {
-    coldStorageBtc,
-    arbWbtc,
-    totalCoreBtc,
+    coldStorageBtc: equity.coldStorageBtc,
+    arbWbtc: equity.defiCollateralWbtc,
+    debtInBtc: equity.debtInBtc,
+    netAaveBtc: equity.netAaveBtc,
+    netCoreBtc: equity.netCoreBtc,
+    grossCoreBtc: equity.grossCoreBtc,
+    totalCoreBtc: equity.netCoreBtc,
     coldStorageUsd,
-    arbWbtcUsd,
-    totalCoreUsd,
-    coldSharePct,
-    arbSharePct,
+    arbWbtcUsd: equity.grossCollateralUsd,
+    netAaveUsd: equity.netAaveUsd,
+    netCoreUsd: equity.netCoreUsd,
+    totalCoreUsd: equity.netCoreUsd,
+    coldSharePct: equity.coldSharePct,
+    arbSharePct: equity.aaveSharePct,
     excessArbWbtc,
     excessArbWbtcUsd,
+    pendingColdStorageUsd,
     coldBatchProgressPct,
     coldBatchReady,
     skimAndLockAlert,
   };
 
-  // 100% BTC DCA Benchmark (strictly 9 DCA assets — Vault excluded)
-  const totalDcaBtc = Number((btcPrice > 0 ? totalDcaUsd / btcPrice : totalCoreBtc).toFixed(6));
+  // 100% BTC DCA Benchmark (strictly DCA Net Equity — Vault & borrowed debt excluded)
+  const totalDcaBtc = Number((btcPrice > 0 ? totalDcaUsd / btcPrice : equity.netCoreBtc).toFixed(6));
   const roundedBenchBtc = Number(benchmarkBtc.toFixed(6));
   const hasBenchmarkData = roundedBenchBtc > 0;
   const alphaBtc = hasBenchmarkData ? Number((totalDcaBtc - roundedBenchBtc).toFixed(6)) : 0;
@@ -350,7 +411,7 @@ export function derivePortfolioAndRotations(
           asset: row.asset,
           severity: 'WARNING',
           badgeSk: `TIME-STOP VAROVANIE (${row.weeksHeld.toFixed(0)}/16 týž.)`,
-          reasonSk: `High-Beta sa blíži k 16-týždňovému time-stopu v rastovom trende.`,
+          reasonSk: 'High-Beta sa blíži k 16-týždňovému time-stopu v rastovom trende.',
           rotatePct: 0,
           rotateQty: 0,
           rotateUsd: 0,
@@ -412,4 +473,148 @@ export function derivePortfolioAndRotations(
     benchmark,
     rotationTriggers,
   };
+}
+
+export interface BenchmarkTimeSeriesPoint {
+  dateIso: string;
+  label: string;
+  systemBtc: number;
+  benchmarkBtc: number;
+  alphaPct: number;
+}
+
+/**
+ * Phase 4.7: Replays real chronological DCA transactions to build a true historical series
+ * comparing `Tvoj systém (čisté BTC)` vs `Čisté 100 % BTC DCA (BTC)` + today's live point.
+ * Returns [] / < 2 points when insufficient real transactions exist (NEVER synthetic curves).
+ */
+export function buildBenchmarkTimeSeries(
+  transactions: AdvisorTransaction[],
+  currentPrices: Partial<Record<AdvisorSymbol, number>>,
+  systemState: SystemState,
+  now = new Date(),
+): BenchmarkTimeSeriesPoint[] {
+  const relevantTypes = new Set<AdvisorTransaction['tx_type']>([
+    'BUY_DCA',
+    'BUY_LIMIT',
+    'ROTATE_TO_BTC',
+    'STAKING_YIELD',
+    'AAVE_BOOST',
+    'AAVE_REPAY',
+  ]);
+
+  const relevantTxs = [...transactions]
+    .filter((tx) => relevantTypes.has(tx.tx_type) && !isVaultAsset(tx.asset_symbol))
+    .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+
+  if (relevantTxs.length === 0) return [];
+
+  const runningQty: Partial<Record<AdvisorSymbol, number>> = {
+    BTC: 0,
+  };
+  const lastKnownPriceUsd: Partial<Record<AdvisorSymbol, number>> = { ...currentPrices };
+  let runningDebtUsdc = 0;
+  let cumulativeBenchBtc = 0;
+
+  const byDate = new Map<string, BenchmarkTimeSeriesPoint>();
+
+  for (const tx of relevantTxs) {
+    const sym = tx.asset_symbol;
+    const qty = Number(tx.quantity || 0);
+    const pxUsd = Number(tx.price_usd || 0);
+    const totalUsd = Number(tx.total_usd || 0);
+    const btcPx = Number(tx.btc_price_at_tx || currentPrices.BTC || 0);
+
+    if (pxUsd > 0) lastKnownPriceUsd[sym] = pxUsd;
+    if (btcPx > 0) lastKnownPriceUsd.BTC = btcPx;
+
+    if (tx.tx_type === 'BUY_DCA' || tx.tx_type === 'BUY_LIMIT') {
+      runningQty[sym] = Math.max(0, (runningQty[sym] ?? 0) + qty);
+      const bench =
+        typeof tx.benchmark_btc_qty === 'number' && Number.isFinite(tx.benchmark_btc_qty)
+          ? Math.max(0, tx.benchmark_btc_qty)
+          : btcPx > 0
+            ? totalUsd / btcPx
+            : 0;
+      cumulativeBenchBtc += bench;
+    } else if (tx.tx_type === 'STAKING_YIELD') {
+      runningQty[sym] = Math.max(0, (runningQty[sym] ?? 0) + Math.abs(qty));
+    } else if (tx.tx_type === 'ROTATE_TO_BTC') {
+      if (sym !== 'BTC') {
+        runningQty[sym] = Math.max(0, (runningQty[sym] ?? 0) - Math.abs(qty));
+        if (btcPx > 0) {
+          runningQty.BTC = (runningQty.BTC ?? 0) + totalUsd / btcPx;
+        }
+      }
+    } else if (tx.tx_type === 'AAVE_BOOST') {
+      // Increases WBTC collateral and USDC debt equally -> net equity unchanged
+      runningQty.BTC = (runningQty.BTC ?? 0) + Math.abs(qty);
+      runningDebtUsdc += Math.abs(totalUsd);
+    } else if (tx.tx_type === 'AAVE_REPAY') {
+      runningDebtUsdc = Math.max(0, runningDebtUsdc - Math.abs(totalUsd));
+      if (tx.benchmark_btc_qty > 0) {
+        cumulativeBenchBtc += tx.benchmark_btc_qty;
+      } else {
+        // Repaid from collateral WBTC
+        runningQty.BTC = Math.max(0, (runningQty.BTC ?? 0) - Math.abs(qty));
+      }
+    }
+
+    if (btcPx <= 0 || cumulativeBenchBtc <= 0) continue;
+
+    let systemUsd = 0;
+    for (const [s, q] of Object.entries(runningQty) as Array<[AdvisorSymbol, number]>) {
+      if (!q || q <= 0) continue;
+      const p = s === 'BTC' ? btcPx : (lastKnownPriceUsd[s] ?? 0);
+      systemUsd += q * p;
+    }
+    const netSystemUsd = Math.max(0, systemUsd - runningDebtUsdc);
+    const systemBtc = netSystemUsd / btcPx;
+    const alphaPct = ((systemBtc - cumulativeBenchBtc) / cumulativeBenchBtc) * 100;
+
+    const dayKey = tx.created_at.slice(0, 10);
+    byDate.set(dayKey, {
+      dateIso: tx.created_at,
+      label: dayKey.slice(5),
+      systemBtc: Number(systemBtc.toFixed(6)),
+      benchmarkBtc: Number(cumulativeBenchBtc.toFixed(6)),
+      alphaPct: Number(alphaPct.toFixed(1)),
+    });
+  }
+
+  // Append today's live Net Equity point when live BTC price exists
+  const liveBtcPx = currentPrices.BTC ?? 0;
+  if (liveBtcPx > 0 && cumulativeBenchBtc > 0) {
+    const liveEquity = computeCoreBtcEquity({
+      coldStorageBtc: systemState.cold_storage_btc,
+      defiCollateralWbtc: systemState.defi_collateral_wbtc,
+      defiDebtUsdc: systemState.defi_debt_usdc,
+      btcPriceUsd: liveBtcPx,
+    });
+    let liveAltsUsd = 0;
+    for (const [s, q] of Object.entries(runningQty) as Array<[AdvisorSymbol, number]>) {
+      if (s === 'BTC' || !q || q <= 0) continue;
+      liveAltsUsd += q * (currentPrices[s] ?? lastKnownPriceUsd[s] ?? 0);
+    }
+    const liveSystemBtc = liveEquity.netCoreBtc + liveAltsUsd / liveBtcPx;
+    // Only replace BTC equity if user has state balances; otherwise fall back to tx-replayed BTC
+    const finalLiveBtc =
+      liveEquity.grossCoreBtc > 0
+        ? liveSystemBtc
+        : Math.max(0, ((runningQty.BTC ?? 0) * liveBtcPx - runningDebtUsdc + liveAltsUsd) / liveBtcPx);
+    const liveAlphaPct = ((finalLiveBtc - cumulativeBenchBtc) / cumulativeBenchBtc) * 100;
+    const todayKey = now.toISOString().slice(0, 10);
+
+    byDate.set(`${todayKey}-live`, {
+      dateIso: now.toISOString(),
+      label: 'Dnes',
+      systemBtc: Number(finalLiveBtc.toFixed(6)),
+      benchmarkBtc: Number(cumulativeBenchBtc.toFixed(6)),
+      alphaPct: Number(liveAlphaPct.toFixed(1)),
+    });
+  }
+
+  return Array.from(byDate.values()).sort(
+    (a, b) => new Date(a.dateIso).getTime() - new Date(b.dateIso).getTime(),
+  );
 }

@@ -4,14 +4,13 @@ import "./index.css";
 
 document.documentElement.classList.add("dark");
 
-// Remove any legacy service worker + caches (stale precache served deleted chunks)
-if ("serviceWorker" in navigator) {
-  void navigator.serviceWorker.getRegistrations().then((regs) => {
-    regs.forEach((r) => void r.unregister());
+// Register lightweight network-first PWA service worker in production (never caches API calls)
+if ("serviceWorker" in navigator && import.meta.env.PROD) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register("./sw.js").catch(() => {
+      // Ignore registration issues in restricted embedded webviews
+    });
   });
-  if ("caches" in window) {
-    void caches.keys().then((keys) => keys.forEach((k) => void caches.delete(k)));
-  }
 }
 
 // Recover from stale chunk references after a new deploy (one-time reload)
@@ -26,4 +25,3 @@ window.addEventListener("vite:preloadError", (e) => {
 });
 
 createRoot(document.getElementById("root")!).render(<App />);
-

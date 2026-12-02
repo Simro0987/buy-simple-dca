@@ -1,5 +1,5 @@
 import {
-  DCA_ASSETS,
+  resolveActiveDcaAssets,
   type AdvisorAssetDef,
   type AdvisorSymbol,
   type MarketCache,
@@ -38,6 +38,7 @@ export function computeDynamicScores(
   cycle: CycleEvaluationResult,
   dcaSharesPct: Partial<Record<AdvisorSymbol, number>>,
   hasAnyDcaHoldings = true,
+  activeSymbols?: readonly AdvisorSymbol[] | null,
 ): ScoringEngineResult {
   const nasdaqOpen = market?.nasdaq_open ?? false;
   const mstrMnav = market?.mstr_mnav ?? null;
@@ -46,19 +47,21 @@ export function computeDynamicScores(
   const btcMetrics = assetsMap?.BTC;
   const sanityBlocked = !market || !btcMetrics || !btcMetrics.sanity_ok || !btcMetrics.price_usd;
 
-  // Core BTC floor (50% / 52% hysteresis) enforces 100% into Core BTC once portfolio has holdings
-  // or when BTC share is strictly below 50%.
+  // Core BTC floor (50% / 52% hysteresis) uses Net Equity share from rotationEngine
   const coreBtcFloorEnforced = hasAnyDcaHoldings && cycle.btcFloorActive;
+
+  // Filter DCA assets strictly by active list (BTC permanently locked ON)
+  const activeDcaAssets = resolveActiveDcaAssets(activeSymbols);
 
   const intermediate: ScoredAssetResult[] = [];
 
-  for (const asset of DCA_ASSETS) {
+  for (const asset of activeDcaAssets) {
     const metrics = assetsMap?.[asset.symbol];
     const currentSharePct = Number((dcaSharesPct[asset.symbol] ?? 0).toFixed(2));
     const isBtc = asset.symbol === 'BTC';
     const isMstr = asset.symbol === 'MSTRx';
+    const isProxy = asset.category === 'PROXY';
 
-    // Default placeholder
     let eligible = true;
     let blockedReasonSk: string | null = null;
     let valueTrapStatus: 'NONE' | 'DAMPED_HALF' | 'BLOCKED' = 'NONE';
@@ -84,7 +87,7 @@ export function computeDynamicScores(
       eligible = false;
       blockedReasonSk = `Falling-Knife Guard (${metrics.change_7d_pct.toFixed(1)} % / 7D ≤ -10 %)`;
     } else if (
-      isMstr &&
+      isProxy &&
       metrics.change_7d_pct !== null &&
       metrics.change_7d_pct <= -15
     ) {
@@ -111,6 +114,7 @@ export function computeDynamicScores(
     }
 
     const rawScore = Number((0.5 * discountScore + 0.3 * inverseVolScore + 0.2 * trendScore).toFixed(2));
+    // MSTRx is carved from Core BTC via mNAV; BMNR (when active) scores alongside eligible assets
     let effectiveScore = eligible && !isMstr ? rawScore : 0;
 
     // Value-Trap filter for Satellites & High-Beta
@@ -157,7 +161,7 @@ export function computeDynamicScores(
       effectiveScore: Number(effectiveScore.toFixed(2)),
       dynamicWeightPct: 0,
       mstrCarvePctOfBtc: 0,
-      nasdaqWaiting: isMstr && !nasdaqOpen,
+      nasdaqWaiting: isProxy && !nasdaqOpen,
     });
   }
 
