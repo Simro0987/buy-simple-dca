@@ -91,7 +91,7 @@ export function Dashboard() {
         <div className="absolute bottom-1/4 left-1/2 h-48 w-48 -translate-x-1/2 rounded-full bg-neon-loss/[0.05] blur-3xl" />
       </div>
 
-      <main className="relative mx-auto max-w-lg px-4 pb-28 pt-8 sm:px-6 sm:pt-12">
+      <main className="relative mx-auto max-w-lg px-4 pb-36 pt-8 sm:px-6 sm:pt-12">
         <header className="mb-8 flex items-center justify-between">
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-zinc-600">
