@@ -11,10 +11,9 @@ export const tokenUnderglow: Record<string, string> = {
 };
 
 export const terminalCard =
-  "terminal-card terminal-lift relative overflow-hidden rounded-3xl border border-white/5 bg-[rgba(9,11,17,0.72)] shadow-[0_10px_40px_rgba(0,0,0,0.55)] backdrop-blur-[12px] before:pointer-events-none before:absolute before:inset-0 before:content-['']";
+  "glass-panel terminal-lift relative overflow-hidden rounded-3xl before:pointer-events-none before:absolute before:inset-0 before:content-['']";
 
-export const terminalInset =
-  "rounded-2xl border border-white/5 bg-white/[0.03] backdrop-blur-[12px]";
+export const terminalInset = "glass-inset rounded-2xl";
 
 export const stoppedBadge =
   "inline-flex items-center gap-1 border border-[#FF2A6D] bg-[rgba(255,42,109,0.14)] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-[#FF2A6D]";

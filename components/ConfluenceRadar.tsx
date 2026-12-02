@@ -10,6 +10,7 @@ import {
 } from "recharts";
 import { confluenceMetrics } from "@/lib/confluenceData";
 import { interactiveCard, listContainerVariants, listItemVariants } from "@/lib/motion";
+import { HEAT, glassInset, glassPanel, heatTextStyle } from "@/lib/theme";
 
 export function ConfluenceRadar() {
   return (
@@ -19,10 +20,10 @@ export function ConfluenceRadar() {
       whileHover={interactiveCard.whileHover}
       whileTap={interactiveCard.whileTap}
       transition={{ duration: 0.45, ease: "easeOut" }}
-      className="relative overflow-hidden rounded-3xl border border-white/5 bg-[#111113] p-5"
+      className={`relative overflow-hidden ${glassPanel} p-5`}
     >
-      <div className="pointer-events-none absolute -left-10 top-1/2 h-40 w-40 -translate-y-1/2 rounded-full bg-emerald-400/8 blur-3xl" />
-      <div className="pointer-events-none absolute -right-10 top-0 h-32 w-32 rounded-full bg-emerald-500/5 blur-3xl" />
+      <div className="pointer-events-none absolute -left-10 top-1/2 h-40 w-40 -translate-y-1/2 rounded-full bg-neon-profit/10 blur-3xl" />
+      <div className="pointer-events-none absolute -right-10 top-0 h-32 w-32 rounded-full bg-neon-profit/5 blur-3xl" />
 
       <div className="relative">
         <div className="mb-5 flex items-start justify-between gap-3">
@@ -34,12 +35,12 @@ export function ConfluenceRadar() {
               Makro akumulácia
             </h2>
           </div>
-          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5">
+          <span className="inline-flex items-center gap-2 rounded-full border border-neon-profit/30 bg-neon-profit/10 px-3 py-1.5">
             <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-neon-profit opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-neon-profit" />
             </span>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-neon-profit">
               Live
             </span>
           </span>
@@ -63,14 +64,14 @@ export function ConfluenceRadar() {
               <Radar
                 name="Confluence"
                 dataKey="value"
-                stroke="#34d399"
+                stroke={HEAT.green}
                 strokeWidth={2.5}
-                fill="#34d399"
+                fill={HEAT.green}
                 fillOpacity={0.2}
                 dot={{
                   r: 3,
-                  fill: "#34d399",
-                  stroke: "#050505",
+                  fill: HEAT.green,
+                  stroke: "#000000",
                   strokeWidth: 1.5,
                 }}
               />
@@ -88,12 +89,15 @@ export function ConfluenceRadar() {
             <motion.div
               key={metric.subject}
               variants={listItemVariants}
-              className="rounded-xl border border-white/5 bg-white/[0.02] px-3 py-2"
+              className={`${glassInset} px-3 py-2`}
             >
               <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
                 {metric.shortLabel}
               </p>
-              <p className="mt-0.5 text-sm font-bold text-emerald-400">
+              <p
+                className="num mt-0.5 text-sm font-bold"
+                style={heatTextStyle(metric.value, "standard")}
+              >
                 {metric.value}
               </p>
             </motion.div>

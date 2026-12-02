@@ -25,9 +25,9 @@ export function DcaMoneyModePanel({
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, delay: 0.2, ease: "easeOut" }}
-      className="relative overflow-hidden rounded-3xl border border-white/5 bg-[#111113] p-5"
+      className="glass-panel relative overflow-hidden p-5"
     >
-      <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-emerald-400/8 blur-3xl" />
+      <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-neon-profit/8 blur-3xl" />
       <div className="pointer-events-none absolute -bottom-12 -left-12 h-40 w-40 rounded-full bg-red-500/8 blur-3xl" />
 
       <div className="relative space-y-5">

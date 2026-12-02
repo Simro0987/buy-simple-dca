@@ -7,6 +7,7 @@ import {
   listContainerVariants,
   listItemVariants,
 } from "@/lib/motion";
+import { glassPanel, HEAT } from "@/lib/theme";
 
 const accentStyles: Record<string, { ring: string; bg: string }> = {
   BTC: {
@@ -24,8 +25,8 @@ const accentStyles: Record<string, { ring: string; bg: string }> = {
 };
 
 const fallbackAccent = {
-  ring: "ring-emerald-400/30",
-  bg: "bg-emerald-500",
+  ring: "ring-neon-profit/30",
+  bg: "bg-neon-profit",
 };
 
 function formatTransactionDate(date: string) {
@@ -59,11 +60,11 @@ export function TransactionHistory({ transactions }: TransactionHistoryProps) {
         <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-zinc-500">
           História transakcií
         </h2>
-        <span className="text-xs text-zinc-600">{transactions.length} záznamov</span>
+        <span className="num text-xs text-zinc-600">{transactions.length} záznamov</span>
       </div>
 
       {transactions.length === 0 ? (
-        <div className="rounded-3xl border border-white/5 bg-[#111113] px-4 py-8 text-center">
+        <div className={`${glassPanel} px-4 py-8 text-center`}>
           <p className="text-sm font-medium text-zinc-400">Zatiaľ žiadne nákupy</p>
           <p className="mt-1 text-xs text-zinc-600">
             Zaznamenaj prvý DCA nákup v záložke DCA Engine.
@@ -74,7 +75,7 @@ export function TransactionHistory({ transactions }: TransactionHistoryProps) {
           variants={listContainerVariants}
           initial="hidden"
           animate="show"
-          className="overflow-hidden rounded-3xl border border-white/5 bg-[#111113]"
+          className={`${glassPanel} overflow-hidden`}
         >
           {transactions.map((transaction, index) => {
             const styles = accentStyles[transaction.symbol] ?? fallbackAccent;
@@ -85,7 +86,7 @@ export function TransactionHistory({ transactions }: TransactionHistoryProps) {
                 variants={listItemVariants}
                 className={`grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] items-center gap-3 px-4 py-4 ${
                   index < transactions.length - 1
-                    ? "border-b border-zinc-800/50"
+                    ? "border-b border-white/5"
                     : ""
                 }`}
               >
@@ -105,15 +106,21 @@ export function TransactionHistory({ transactions }: TransactionHistoryProps) {
                   </div>
                 </div>
 
-                <p className="text-center text-[11px] leading-snug text-zinc-500">
+                <p className="num text-center text-[11px] leading-snug text-zinc-500">
                   {formatTransactionDate(transaction.date)}
                 </p>
 
                 <div className="text-right">
-                  <p className="text-sm font-bold text-emerald-400">
+                  <p
+                    className="num text-sm font-bold"
+                    style={{
+                      color: HEAT.green,
+                      textShadow: `0 0 8px ${HEAT.green}`,
+                    }}
+                  >
                     {formatAmount(transaction.amount, transaction.symbol)}
                   </p>
-                  <p className="mt-0.5 text-xs text-zinc-500">
+                  <p className="num mt-0.5 text-xs text-zinc-500">
                     {formatUsd(transaction.spentUsd)}
                   </p>
                 </div>

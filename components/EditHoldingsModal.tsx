@@ -83,9 +83,9 @@ export function EditHoldingsModal({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 24, scale: 0.98 }}
             transition={{ duration: 0.25, ease: "easeOut" }}
-            className="relative z-10 w-full max-w-lg rounded-t-3xl border border-white/10 bg-zinc-900/90 p-5 shadow-2xl backdrop-blur-xl sm:rounded-3xl sm:m-4"
+            className="glass-panel relative z-10 w-full max-w-lg rounded-t-3xl p-5 sm:m-4 sm:rounded-3xl"
           >
-            <div className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-emerald-400/10 blur-3xl" />
+            <div className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-neon-profit/10 blur-3xl" />
 
             <div className="relative">
               <div className="mb-6 flex items-start justify-between gap-4">
@@ -116,7 +116,7 @@ export function EditHoldingsModal({
                 {ASSET_DEFINITIONS.map((asset) => (
                   <label
                     key={asset.symbol}
-                    className="block rounded-2xl border border-white/5 bg-[#111113] p-4"
+                    className="glass-inset block p-4"
                   >
                     <div className="mb-3 flex items-center justify-between">
                       <div>
@@ -138,7 +138,7 @@ export function EditHoldingsModal({
                           [asset.symbol]: Number(event.target.value),
                         }))
                       }
-                      className={`w-full rounded-xl border border-white/10 bg-black/50 px-4 py-3 text-sm font-medium text-white outline-none transition placeholder:text-zinc-600 focus:ring-2 ${accentRing[asset.accent]}`}
+                      className={`num w-full rounded-xl border border-white/10 bg-black/50 px-4 py-3 text-sm font-medium text-white outline-none transition placeholder:text-zinc-600 focus:ring-2 ${accentRing[asset.accent]}`}
                       placeholder="0.00"
                     />
                   </label>
@@ -156,7 +156,7 @@ export function EditHoldingsModal({
                 <button
                   type="button"
                   onClick={handleSave}
-                  className="flex-1 rounded-2xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-3 text-sm font-semibold text-emerald-400 shadow-[0_0_20px_rgba(52,211,153,0.15)] transition hover:bg-emerald-400/20"
+                  className="flex-1 rounded-2xl border border-neon-profit/30 bg-neon-profit/10 px-4 py-3 text-sm font-semibold text-neon-profit shadow-[0_0_20px_rgba(0,255,163,0.15)] transition hover:bg-neon-profit/20"
                 >
                   Uložiť zostatky
                 </button>

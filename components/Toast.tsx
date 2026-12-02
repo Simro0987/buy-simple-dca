@@ -39,15 +39,15 @@ export function Toast({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 16, scale: 0.96 }}
           transition={{ duration: 0.28, ease: "easeOut" }}
-          className={`fixed inset-x-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[120] mx-auto flex max-w-lg items-center gap-3 rounded-2xl border px-4 py-3 backdrop-blur-xl ${
+          className={`glass-panel fixed inset-x-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[120] mx-auto flex max-w-lg items-center gap-3 rounded-2xl px-4 py-3 ${
             isError
-              ? "border-rose-400/30 bg-zinc-900/95 shadow-[0_0_32px_rgba(244,63,94,0.18)]"
-              : "border-emerald-400/30 bg-zinc-900/95 shadow-[0_0_32px_rgba(52,211,153,0.2)]"
+              ? "border-neon-loss/30 shadow-[0_0_32px_rgba(255,42,109,0.18)]"
+              : "border-neon-profit/30 shadow-[0_0_32px_rgba(0,255,163,0.2)]"
           }`}
         >
           <Icon
             className={`h-5 w-5 shrink-0 ${
-              isError ? "text-rose-400" : "text-emerald-400"
+              isError ? "text-neon-loss" : "text-neon-profit"
             }`}
             aria-hidden="true"
           />

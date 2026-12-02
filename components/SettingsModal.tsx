@@ -116,7 +116,7 @@ export function SettingsModal({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 24, scale: 0.98 }}
             transition={{ duration: 0.25, ease: "easeOut" }}
-            className="relative z-10 w-full max-w-lg rounded-t-3xl border border-white/10 bg-zinc-900/90 p-5 shadow-2xl backdrop-blur-xl sm:m-4 sm:rounded-3xl"
+            className="glass-panel relative z-10 w-full max-w-lg rounded-t-3xl p-5 sm:m-4 sm:rounded-3xl"
           >
             <div className="pointer-events-none absolute -left-10 top-0 h-32 w-32 rounded-full bg-blue-500/10 blur-3xl" />
             <div className="pointer-events-none absolute -right-10 bottom-0 h-32 w-32 rounded-full bg-orange-500/10 blur-3xl" />
@@ -190,8 +190,8 @@ export function SettingsModal({
                   animate={{ opacity: 1, y: 0 }}
                   className={`mt-4 rounded-2xl border px-4 py-3 text-sm ${
                     status.type === "success"
-                      ? "border-emerald-400/20 bg-emerald-400/5 text-emerald-400"
-                      : "border-red-400/20 bg-red-400/5 text-red-400"
+                      ? "border-neon-profit/20 bg-neon-profit/5 text-neon-profit"
+                      : "border-neon-loss/20 bg-neon-loss/5 text-neon-loss"
                   }`}
                 >
                   {status.message}
@@ -216,7 +216,7 @@ export function SettingsButton({ onClick }: SettingsButtonProps) {
       onClick={onClick}
       aria-label="Otvoriť nastavenia"
       {...interactiveButton}
-      className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-[#111113] text-zinc-400 transition-colors hover:border-white/20 hover:text-zinc-200"
+      className="glass-inset flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 transition-colors hover:border-white/20 hover:text-zinc-200"
     >
       <Settings className="h-4 w-4" />
     </motion.button>

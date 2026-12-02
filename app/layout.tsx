@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import { PwaRegister } from "@/components/PwaRegister";
+import { ThemeRoot } from "@/components/ThemeRoot";
 import "./globals.css";
 
 const inter = Inter({
@@ -72,9 +73,11 @@ export default function RootLayout({
       lang="sk"
       className={`${inter.variable} ${spaceGrotesk.variable} ${jetbrains.variable} h-full antialiased`}
     >
-      <body className="min-h-full">
-        <PwaRegister />
-        {children}
+      <body className="min-h-full bg-oled">
+        <ThemeRoot>
+          <PwaRegister />
+          {children}
+        </ThemeRoot>
       </body>
     </html>
   );

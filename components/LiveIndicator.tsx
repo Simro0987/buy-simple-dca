@@ -11,19 +11,19 @@ export function LiveIndicator({
 }: LiveIndicatorProps) {
   const label = loading ? "Syncing" : isLive ? "Live" : "Offline";
   const dotColor = loading
-    ? "bg-zinc-500"
+    ? "bg-heat-grey"
     : isLive
-      ? "bg-emerald-400"
+      ? "bg-neon-profit"
       : "bg-amber-400";
   const textColor = loading
-    ? "text-zinc-500"
+    ? "text-heat-grey"
     : isLive
-      ? "text-emerald-400"
+      ? "text-neon-profit"
       : "text-amber-400";
 
   return (
     <div
-      className={`flex items-center gap-2 rounded-full border border-white/5 bg-[#111113] ${
+      className={`glass-inset flex items-center gap-2 rounded-full ${
         compact ? "px-2.5 py-1" : "px-3 py-1.5"
       }`}
     >

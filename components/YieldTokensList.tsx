@@ -11,6 +11,7 @@ import {
   listContainerVariants,
   listItemVariants,
 } from "@/lib/motion";
+import { glassPanel, pnlTextStyle } from "@/lib/theme";
 
 export function YieldTokensList() {
   return (
@@ -28,11 +29,11 @@ export function YieldTokensList() {
         variants={listContainerVariants}
         initial="hidden"
         animate="show"
-        className="overflow-hidden rounded-3xl border border-white/5 bg-[#111113]"
+        className={`${glassPanel} overflow-hidden`}
       >
         {yieldTokens.map((token, index) => {
           const hasHistory = token.balance > 0 && token.totalSpent > 0;
-          const isPositive = token.pnlUsd >= 0;
+          const pnlStyle = pnlTextStyle(token.pnlUsd);
 
           return (
             <motion.div
@@ -41,7 +42,7 @@ export function YieldTokensList() {
               {...interactiveRow}
               className={`flex items-center gap-4 px-4 py-4 ${
                 index < yieldTokens.length - 1
-                  ? "border-b border-zinc-800/50"
+                  ? "border-b border-white/5"
                   : ""
               }`}
             >
@@ -56,32 +57,28 @@ export function YieldTokensList() {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="font-semibold text-white">{token.symbol}</p>
-                  <span className="rounded-full bg-emerald-400/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-emerald-400">
+                  <span className="rounded-full border border-neon-profit/20 bg-neon-profit/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-neon-profit">
                     EARNING
                   </span>
                 </div>
-                <p className="mt-0.5 text-sm text-zinc-500">
+                <p className="num mt-0.5 text-sm text-zinc-500">
                   {formatYieldBalance(token.balance, token.symbol)}
                 </p>
               </div>
 
               <div className="text-right">
-                <p className="font-semibold text-white">
+                <p className="num font-semibold text-white">
                   {formatUsd(token.usdValue)}
                 </p>
                 {hasHistory ? (
-                  <p
-                    className={`mt-1 text-xs font-medium ${
-                      isPositive ? "text-emerald-400" : "text-rose-400"
-                    }`}
-                  >
-                    {isPositive ? "+" : "-"}
+                  <p className="num mt-1 text-xs font-medium" style={pnlStyle}>
+                    {token.pnlUsd >= 0 ? "+" : "-"}
                     {formatUsd(Math.abs(token.pnlUsd))}{" "}
-                    {isPositive ? "+" : "-"}
+                    {token.pnlUsd >= 0 ? "+" : "-"}
                     {Math.abs(token.roiPercent).toFixed(1)}%
                   </p>
                 ) : (
-                  <p className="mt-1 text-xs font-medium text-zinc-600">
+                  <p className="num mt-1 text-xs font-medium text-heat-grey">
                     +$0.00 +0.0%
                   </p>
                 )}

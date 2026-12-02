@@ -29,9 +29,9 @@ export function DcaEngineCard({
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, delay: 0.2, ease: "easeOut" }}
-      className="relative overflow-hidden rounded-3xl border border-emerald-400/20 bg-[#111113] p-5"
+      className="glass-panel relative overflow-hidden p-5"
     >
-      <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-emerald-400/10 blur-3xl" />
+      <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-neon-profit/10 blur-3xl" />
       <div className="pointer-events-none absolute -bottom-8 -left-8 h-32 w-32 rounded-full bg-purple-500/10 blur-3xl" />
 
       <div className="relative space-y-6">
@@ -44,8 +44,8 @@ export function DcaEngineCard({
               Smart Accumulation
             </h2>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-emerald-400 shadow-[0_0_20px_rgba(52,211,153,0.15)]">
-            <Zap className="h-3 w-3 fill-emerald-400" />
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-neon-profit/30 bg-neon-profit/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-neon-profit shadow-[0_0_20px_rgba(0,255,163,0.15)]">
+            <Zap className="h-3 w-3 fill-neon-profit" />
             Money Mode: {moneyMode}
           </span>
         </div>
@@ -66,7 +66,7 @@ export function DcaEngineCard({
               <p className="text-[10px] uppercase tracking-wider text-zinc-600">
                 {stat.label}
               </p>
-              <p className="mt-0.5 text-sm font-semibold text-zinc-300">
+              <p className="num mt-0.5 text-sm font-semibold text-zinc-300">
                 {stat.value}
               </p>
             </div>

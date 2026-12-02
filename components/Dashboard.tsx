@@ -84,11 +84,11 @@ export function Dashboard() {
   );
 
   return (
-    <div className="relative min-h-dvh bg-[#090B11]">
+    <div className="relative min-h-dvh bg-oled">
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -left-32 top-0 h-64 w-64 rounded-full bg-emerald-500/5 blur-3xl" />
-        <div className="absolute -right-32 top-1/3 h-72 w-72 rounded-full bg-purple-500/5 blur-3xl" />
-        <div className="absolute bottom-1/4 left-1/2 h-48 w-48 -translate-x-1/2 rounded-full bg-orange-500/5 blur-3xl" />
+        <div className="absolute -left-32 top-0 h-64 w-64 rounded-full bg-neon-profit/[0.06] blur-3xl" />
+        <div className="absolute -right-32 top-1/3 h-72 w-72 rounded-full bg-purple-500/8 blur-3xl" />
+        <div className="absolute bottom-1/4 left-1/2 h-48 w-48 -translate-x-1/2 rounded-full bg-neon-loss/[0.05] blur-3xl" />
       </div>
 
       <main className="relative mx-auto max-w-lg px-4 pb-28 pt-8 sm:px-6 sm:pt-12">

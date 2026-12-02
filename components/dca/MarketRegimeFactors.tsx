@@ -103,7 +103,7 @@ export function MarketRegimeFactors() {
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, delay: 0.08, ease: "easeOut" }}
-      className="rounded-3xl border border-white/5 bg-[#111113] p-5"
+      className="glass-panel p-5"
     >
       <div className="mb-4">
         <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-zinc-600">

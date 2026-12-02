@@ -61,7 +61,7 @@ export function ExecutionEngineCards({
       </div>
 
       {!hasAmount ? (
-        <div className="rounded-3xl border border-dashed border-white/10 bg-[#111113] px-4 py-8 text-center">
+        <div className="glass-panel rounded-3xl border-dashed px-4 py-8 text-center">
           <p className="text-sm font-medium text-zinc-300">
             Zatiaľ žiadny plán
           </p>
@@ -86,7 +86,7 @@ export function ExecutionEngineCards({
                 key={plan.symbol}
                 variants={listItemVariants}
                 {...interactiveCard}
-                className="rounded-3xl border border-white/5 bg-[#111113] p-4"
+                className="glass-panel p-4"
               >
                 <p className="sr-only">
                   {plan.symbol}: {plan.weightPercent}% alokácia,{" "}

@@ -3,6 +3,24 @@
 @theme inline {
   --font-sans: var(--font-space);
   --font-mono: var(--font-jetbrains);
+  --color-oled: var(--oled);
+  --color-oled-elevated: var(--oled-elevated);
+  --color-neon-profit: var(--neon-profit);
+  --color-neon-loss: var(--neon-loss);
+  --color-heat-grey: var(--heat-grey);
+}
+
+:root {
+  --oled: #000000;
+  --oled-elevated: #090b11;
+  --neon-profit: #00ffa3;
+  --neon-profit-glow: rgba(0, 255, 163, 0.72);
+  --neon-loss: #ff2a6d;
+  --neon-loss-glow: rgba(255, 42, 109, 0.72);
+  --heat-grey: #808080;
+  --glass-border: rgba(255, 255, 255, 0.05);
+  --glass-blur: 16px;
+  --nav-inactive: #808080;
 }
 
 * {
@@ -11,10 +29,11 @@
 
 html {
   scroll-behavior: smooth;
+  background: var(--oled);
 }
 
 body {
-  background: #090b11;
+  background: var(--oled);
   color: #f4f7fb;
   font-family: var(--font-space), var(--font-inter), system-ui, sans-serif;
   min-height: 100dvh;
@@ -173,10 +192,46 @@ body {
   background: linear-gradient(
     165deg,
     rgba(255, 255, 255, 0.05) 0%,
-    rgba(9, 11, 17, 0.72) 48%,
-    rgba(0, 0, 0, 0.82) 100%
+    rgba(9, 11, 17, 0.78) 48%,
+    rgba(0, 0, 0, 0.86) 100%
   );
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.55);
+}
+
+.glass-inset {
+  background: rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--glass-border);
+}
+
+.glass-nav {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.07) 0%,
+    rgba(0, 0, 0, 0.78) 100%
+  );
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 12px 40px rgba(0, 0, 0, 0.65),
+    0 0 24px rgba(0, 255, 163, 0.06);
+}
+
+.nav-active {
+  color: var(--neon-profit);
+  filter: drop-shadow(0 0 8px var(--neon-profit-glow));
+}
+
+.nav-active-label {
+  color: var(--neon-profit);
+  text-shadow: 0 0 10px var(--neon-profit-glow);
+}
+
+.nav-inactive {
+  color: var(--nav-inactive);
 }

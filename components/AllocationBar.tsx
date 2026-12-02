@@ -17,7 +17,7 @@ export function AllocationBar({ segments }: AllocationBarProps) {
         Allocation Split
       </p>
 
-      <div className="flex h-3 overflow-hidden rounded-full">
+      <div className="flex h-3 overflow-hidden rounded-full border border-white/5">
         {segments.map((segment) => (
           <div
             key={segment.symbol}
@@ -41,7 +41,7 @@ export function AllocationBar({ segments }: AllocationBarProps) {
               <span className="font-semibold text-zinc-300">
                 {segment.symbol}
               </span>{" "}
-              {segment.percent}%
+              <span className="num">{segment.percent}%</span>
             </span>
           </div>
         ))}

@@ -39,7 +39,7 @@ export function DcaActivityCard({
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, delay: 0.1, ease: "easeOut" }}
-      className="rounded-3xl border border-white/5 bg-[#111113] p-5"
+      className="glass-panel p-5"
     >
       <div className="mb-4 flex items-center justify-between gap-3">
         <div>
@@ -98,7 +98,7 @@ export function DcaActivityCard({
                   {formatCountdown(order.expiresAt, nowMs)}
                 </p>
               </div>
-              <p className="text-sm font-bold text-amber-200">
+              <p className="num text-sm font-bold text-amber-200">
                 {formatUsd(order.spentUsd)}
               </p>
             </li>
@@ -125,11 +125,11 @@ export function DcaActivityCard({
             >
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-white">{tx.symbol}</p>
-                <p className="text-[11px] text-zinc-500">
+                <p className="num text-[11px] text-zinc-500">
                   {formatTransactionDate(tx.date)}
                 </p>
               </div>
-              <p className="text-sm font-bold text-emerald-400">
+              <p className="num text-sm font-bold text-neon-profit">
                 {formatUsd(tx.spentUsd)}
               </p>
             </li>

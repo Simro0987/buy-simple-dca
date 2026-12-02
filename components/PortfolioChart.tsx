@@ -14,6 +14,7 @@ import {
   generatePortfolioHistory,
   type PortfolioHistoryPoint,
 } from "@/lib/chartData";
+import { HEAT, glassPanel, hexToRgba, pnlTextStyle } from "@/lib/theme";
 
 interface ChartTooltipProps {
   active?: boolean;
@@ -26,11 +27,14 @@ function ChartTooltip({ active, payload }: ChartTooltipProps) {
   const point = payload[0].payload;
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-zinc-900/80 px-4 py-3 shadow-xl backdrop-blur-md">
+    <div className={`${glassPanel} rounded-2xl px-4 py-3 shadow-xl`}>
       <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
         {point.label}
       </p>
-      <p className="mt-0.5 text-lg font-bold tracking-tight text-emerald-400">
+      <p
+        className="num mt-0.5 text-lg font-bold tracking-tight"
+        style={pnlTextStyle(1)}
+      >
         {formatUsd(point.value)}
       </p>
     </div>
@@ -57,12 +61,14 @@ export function PortfolioChart({
     return ((endValue - start) / start) * 100;
   }, [chartData, endValue]);
 
+  const changeStyle = pnlTextStyle(percentChange);
+
   return (
     <motion.section
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.45, delay: 0.08, ease: "easeOut" }}
-      className="rounded-3xl border border-white/5 bg-[#111113] p-4"
+      className={`${glassPanel} p-4`}
     >
       <div className="mb-3 flex items-center justify-between px-1">
         <div>
@@ -71,7 +77,14 @@ export function PortfolioChart({
           </p>
           <p className="text-sm font-medium text-zinc-400">30-day history</p>
         </div>
-        <span className="rounded-full bg-emerald-400/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-emerald-400">
+        <span
+          className="num rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide"
+          style={{
+            ...changeStyle,
+            borderColor: hexToRgba(percentChange >= 0 ? HEAT.green : HEAT.blood, 0.3),
+            background: hexToRgba(percentChange >= 0 ? HEAT.green : HEAT.blood, 0.1),
+          }}
+        >
           {loading ? (
             <PriceSkeleton className="inline-block h-3 w-12" />
           ) : (
@@ -82,7 +95,7 @@ export function PortfolioChart({
 
       <div className="relative h-48 w-full">
         {loading && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-[#111113]/60 backdrop-blur-[1px]">
+          <div className="absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-oled/60 backdrop-blur-[1px]">
             <PriceSkeleton className="h-40 w-full rounded-2xl" />
           </div>
         )}
@@ -93,8 +106,8 @@ export function PortfolioChart({
           >
             <defs>
               <linearGradient id="portfolioGradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#34d399" stopOpacity={0.35} />
-                <stop offset="60%" stopColor="#34d399" stopOpacity={0.08} />
+                <stop offset="0%" stopColor={HEAT.green} stopOpacity={0.35} />
+                <stop offset="60%" stopColor={HEAT.green} stopOpacity={0.08} />
                 <stop offset="100%" stopColor="#000000" stopOpacity={0} />
               </linearGradient>
               <filter id="glow">
@@ -109,7 +122,7 @@ export function PortfolioChart({
             <Tooltip
               content={<ChartTooltip />}
               cursor={{
-                stroke: "rgba(52, 211, 153, 0.25)",
+                stroke: hexToRgba(HEAT.green, 0.25),
                 strokeWidth: 1,
                 strokeDasharray: "4 4",
               }}
@@ -118,17 +131,16 @@ export function PortfolioChart({
             <Area
               type="monotone"
               dataKey="value"
-              stroke="#34d399"
+              stroke={HEAT.green}
               strokeWidth={2.5}
               fill="url(#portfolioGradient)"
               filter="url(#glow)"
               dot={false}
               activeDot={{
                 r: 5,
-                fill: "#34d399",
-                stroke: "#050505",
+                fill: HEAT.green,
+                stroke: "#000000",
                 strokeWidth: 2,
-                className: "drop-shadow-[0_0_8px_rgba(52,211,153,0.8)]",
               }}
             />
           </AreaChart>

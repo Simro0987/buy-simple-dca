@@ -68,3 +68,33 @@ export function heatFillStyle(
 
 export const RSI_INVERSE_GRADIENT =
   "linear-gradient(90deg, #00FFA3 0%, #00FFA3 30%, #00FFFF 45%, #FFD700 60%, #FF9900 75%, #FF2A6D 100%)";
+
+/** Signed PnL: profit → Cyber Green, loss → Neon Red. Shared app-wide. */
+export function pnlColor(delta: number): string {
+  if (!Number.isFinite(delta) || delta === 0) return HEAT.grey;
+  return delta > 0 ? HEAT.green : HEAT.blood;
+}
+
+export function pnlTextStyle(delta: number): {
+  color: string;
+  textShadow: string;
+} {
+  const hex = pnlColor(delta);
+  return {
+    color: hex,
+    textShadow: `0 0 8px ${hexToRgba(hex, 0.72)}, 0 0 2px ${hex}`,
+  };
+}
+
+export function pnlSurfaceStyle(delta: number): {
+  background: string;
+  boxShadow: string;
+  borderColor: string;
+} {
+  const hex = pnlColor(delta);
+  return {
+    background: hexToRgba(hex, 0.08),
+    boxShadow: `0 0 18px ${hexToRgba(hex, 0.22)}`,
+    borderColor: hexToRgba(hex, 0.35),
+  };
+}

@@ -9,6 +9,7 @@ import {
   listContainerVariants,
   listItemVariants,
 } from "@/lib/motion";
+import { glassPanel, pnlTextStyle } from "@/lib/theme";
 
 const accentStyles = {
   orange: {
@@ -49,11 +50,11 @@ export function AssetList({ assets, loading = false }: AssetListProps) {
         variants={listContainerVariants}
         initial="hidden"
         animate="show"
-        className="overflow-hidden rounded-3xl border border-white/5 bg-[#111113]"
+        className={`${glassPanel} overflow-hidden rounded-3xl`}
       >
         {assets.map((asset, index) => {
           const styles = accentStyles[asset.accent];
-          const isPositive = asset.pnlUsd >= 0;
+          const pnlStyle = pnlTextStyle(asset.pnlUsd);
 
           return (
             <motion.div
@@ -77,10 +78,10 @@ export function AssetList({ assets, loading = false }: AssetListProps) {
                   <p className="font-semibold text-white">{asset.symbol}</p>
                   <p className="truncate text-xs text-zinc-500">{asset.name}</p>
                 </div>
-                <p className="text-sm text-zinc-400">
+                <p className="num text-sm text-zinc-400">
                   {formatCrypto(asset.balance, asset.symbol)}
                 </p>
-                <p className="mt-0.5 text-[10px] text-zinc-600">
+                <p className="num mt-0.5 text-[10px] text-zinc-600">
                   {loading ? (
                     <PriceSkeleton className="inline-block h-3 w-16" />
                   ) : asset.hasPurchaseHistory ? (
@@ -92,7 +93,7 @@ export function AssetList({ assets, loading = false }: AssetListProps) {
               </div>
 
               <div className="text-right">
-                <p className="font-semibold text-white">
+                <p className="num font-semibold text-white">
                   {loading ? (
                     <PriceSkeleton className="ml-auto h-5 w-20" />
                   ) : (
@@ -103,17 +104,16 @@ export function AssetList({ assets, loading = false }: AssetListProps) {
                   <PriceSkeleton className="ml-auto mt-1 h-5 w-14" />
                 ) : asset.hasPurchaseHistory ? (
                   <span
-                    className={`mt-1 inline-block text-xs font-medium ${
-                      isPositive ? "text-emerald-400" : "text-rose-400"
-                    }`}
+                    className="num mt-1 inline-block text-xs font-medium"
+                    style={pnlStyle}
                   >
-                    {isPositive ? "+" : "-"}
+                    {asset.pnlUsd >= 0 ? "+" : "-"}
                     {formatUsd(Math.abs(asset.pnlUsd))}{" "}
-                    {isPositive ? "+" : "-"}
+                    {asset.pnlUsd >= 0 ? "+" : "-"}
                     {Math.abs(asset.roiPercent).toFixed(1)}%
                   </span>
                 ) : (
-                  <span className="mt-1 inline-block text-xs font-medium text-zinc-600">
+                  <span className="mt-1 inline-block text-xs font-medium text-heat-grey">
                     —
                   </span>
                 )}

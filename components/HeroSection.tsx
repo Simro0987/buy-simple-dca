@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { LiveIndicator } from "@/components/LiveIndicator";
 import { PriceSkeleton } from "@/components/ui/PriceSkeleton";
 import { formatUsd } from "@/lib/data";
+import { glassInset, glassPanel, pnlSurfaceStyle, pnlTextStyle } from "@/lib/theme";
 
 interface HeroSectionProps {
   totalBalance: number;
@@ -20,7 +21,8 @@ export function HeroSection({
   loading = false,
   isLive = false,
 }: HeroSectionProps) {
-  const isProfit = profitLoss >= 0;
+  const pnlSurface = pnlSurfaceStyle(profitLoss);
+  const pnlText = pnlTextStyle(profitLoss);
 
   return (
     <motion.section
@@ -36,7 +38,7 @@ export function HeroSection({
           </p>
           <LiveIndicator isLive={isLive} loading={loading} compact />
         </div>
-        <h1 className="text-5xl font-bold tracking-tight text-white sm:text-6xl">
+        <h1 className="num text-5xl font-bold tracking-tight text-white sm:text-6xl">
           {loading ? (
             <PriceSkeleton className="h-12 w-56 sm:h-14 sm:w-64" />
           ) : (
@@ -46,9 +48,9 @@ export function HeroSection({
       </div>
 
       <div className="grid grid-cols-2 gap-3">
-        <div className="rounded-2xl border border-white/10 bg-zinc-900/40 p-4 backdrop-blur-md">
+        <div className={`${glassInset} p-4`}>
           <p className="text-xs font-medium text-zinc-500">Reálny vklad</p>
-          <p className="mt-1 text-lg font-semibold text-zinc-200">
+          <p className="num mt-1 text-lg font-semibold text-zinc-200">
             {loading ? (
               <PriceSkeleton className="h-6 w-24" />
             ) : (
@@ -59,28 +61,16 @@ export function HeroSection({
             Celkovo investované cez DCA
           </p>
         </div>
-        <div
-          className={`rounded-2xl border p-4 backdrop-blur-md ${
-            isProfit
-              ? "border-emerald-400/20 bg-emerald-400/5"
-              : "border-rose-400/20 bg-rose-400/5"
-          }`}
-        >
+        <div className={`${glassPanel} rounded-2xl p-4`} style={pnlSurface}>
           <p className="text-xs font-medium text-zinc-500">Zisk / Strata</p>
-          <p
-            className={`mt-1 text-lg font-semibold ${
-              isProfit ? "text-emerald-400" : "text-rose-400"
-            }`}
-          >
+          <p className="num mt-1 text-lg font-semibold" style={pnlText}>
             {loading ? (
               <PriceSkeleton className="h-6 w-24" />
             ) : (
               formatUsd(profitLoss, { showSign: true })
             )}
           </p>
-          <p className="mt-1 text-[10px] text-zinc-600">
-            Nerealizovaný P&L
-          </p>
+          <p className="mt-1 text-[10px] text-zinc-600">Nerealizovaný P&L</p>
         </div>
       </div>
     </motion.section>

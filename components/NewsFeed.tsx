@@ -17,6 +17,7 @@ import {
   listContainerVariants,
   listItemVariants,
 } from "@/lib/motion";
+import { glassPanel, HEAT } from "@/lib/theme";
 
 const tagStyles: Record<
   NewsTagVariant,
@@ -39,10 +40,10 @@ const tagStyles: Record<
     className: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
   },
   defi: {
-    className: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
+    className: "border-neon-profit/20 bg-neon-profit/10 text-neon-profit",
   },
   regulation: {
-    className: "bg-red-500/10 text-red-400 border-red-500/20",
+    className: "border-neon-loss/20 bg-neon-loss/10 text-neon-loss",
   },
 };
 
@@ -51,7 +52,7 @@ function NewsCard({ article }: { article: NewsArticle }) {
     <motion.article
       variants={listItemVariants}
       {...interactiveCard}
-      className="relative rounded-3xl border border-white/5 bg-[#111113] p-4"
+      className={`relative ${glassPanel} p-4`}
     >
       <span className="absolute right-4 top-4 flex h-2.5 w-2.5">
         <span
@@ -83,7 +84,7 @@ function NewsCard({ article }: { article: NewsArticle }) {
       <p className="mt-2 text-sm leading-relaxed text-zinc-500">
         {article.summary}
       </p>
-      <p className="mt-3 text-[11px] font-medium uppercase tracking-wider text-zinc-600">
+      <p className="num mt-3 text-[11px] font-medium uppercase tracking-wider text-zinc-600">
         {article.source}
       </p>
     </motion.article>
@@ -116,7 +117,7 @@ export function NewsFeed() {
         </div>
         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-yellow-400/30 bg-yellow-400/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-yellow-400 shadow-[0_0_20px_rgba(250,204,21,0.15)]">
           <Zap className="h-3 w-3 fill-yellow-400" />
-          {flashCount} flash
+          <span className="num">{flashCount}</span> flash
         </span>
       </div>
 
@@ -131,9 +132,14 @@ export function NewsFeed() {
               {...interactiveButton}
               className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition-colors ${
                 isActive
-                  ? "bg-emerald-900/60 text-emerald-400 shadow-[0_0_16px_rgba(6,78,59,0.4)]"
-                  : "border border-white/5 bg-white/[0.03] text-zinc-500 hover:text-zinc-300"
+                  ? "border border-neon-profit/40 bg-neon-profit/10 text-neon-profit"
+                  : "glass-inset text-heat-grey hover:text-zinc-300"
               }`}
+              style={
+                isActive
+                  ? { boxShadow: `0 0 16px ${HEAT.green}40` }
+                  : undefined
+              }
             >
               {filter.label}
             </motion.button>
