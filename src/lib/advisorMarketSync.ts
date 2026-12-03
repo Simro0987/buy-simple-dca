@@ -13,6 +13,8 @@ import {
   evaluateSusdsPeg,
   evaluateWbtcPeg,
   mergeSkySusdsAlerts,
+  normalizeSentinelProtocolKey,
+  summarizeSentinelAlerts,
 } from '@/lib/sentinelEngine';
 
 export const STALE_CACHE_HOURS = 12;
@@ -841,14 +843,18 @@ export async function syncSecuritySentinel(
   try {
     const { data, error } = await supabase.functions.invoke('run-security-sentinel', { body: {} });
     if (!error && data && Array.isArray((data as { alerts?: unknown }).alerts) && (data as { alerts: ProtocolAlertRow[] }).alerts.length > 0) {
-      return (data as { alerts: ProtocolAlertRow[] }).alerts;
+      return summarizeSentinelAlerts((data as { alerts: ProtocolAlertRow[] }).alerts).alerts;
     }
   } catch {
     // Fallback to direct live DefiLlama checks
   }
 
   const checkedAt = new Date().toISOString();
-  const prevMap = new Map(previousAlerts.map((a) => [a.protocol_key, a]));
+  const prevMap = new Map<string, ProtocolAlertRow>();
+  for (const a of previousAlerts) {
+    const k = normalizeSentinelProtocolKey(a.protocol_key);
+    if (k) prevMap.set(k, a);
+  }
   const parseTvl = (raw: string | null): number | null => {
     if (!raw) return null;
     const n = Number(raw.trim());
@@ -859,27 +865,19 @@ export async function syncSecuritySentinel(
   const ETH_SUSDS = 'ethereum:0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD';
   const CG_BTC = 'coingecko:bitcoin';
 
-  const [aaveRaw, lidoRaw, skyRaw, pendleRaw, hypeRaw, prices] = await Promise.all([
+  const [aaveRaw, lidoRaw, skyRaw, pendleRaw, prices] = await Promise.all([
     fetchTextWithTimeout('https://api.llama.fi/tvl/aave-v3', 4000),
     fetchTextWithTimeout('https://api.llama.fi/tvl/lido', 4000),
     fetchTextWithTimeout('https://api.llama.fi/tvl/sky-lending', 4000).then((v) => v ?? fetchTextWithTimeout('https://api.llama.fi/tvl/makerdao', 4000)),
     fetchTextWithTimeout('https://api.llama.fi/tvl/pendle', 4000),
-    fetchTextWithTimeout('https://api.llama.fi/tvl/hyperliquid-bridge', 4000).then((v) => v ?? fetchTextWithTimeout('https://api.llama.fi/tvl/hyperliquid', 4000)),
     fetchDefiLlamaPrices([ARB_WBTC, ETH_SUSDS, CG_BTC]),
   ]);
 
   const aaveAlert = evaluateProtocolTvl({
-    protocolKey: 'aave-v3',
+    protocolKey: 'aave-v3-arbitrum',
     protocolLabel: 'Aave V3',
     currentTvlUsd: parseTvl(aaveRaw),
-    prevTvl24hUsd: prevMap.get('aave-v3')?.tvl_usd ?? null,
-    checkedAt,
-  });
-  const lidoAlert = evaluateProtocolTvl({
-    protocolKey: 'lido',
-    protocolLabel: 'Lido',
-    currentTvlUsd: parseTvl(lidoRaw),
-    prevTvl24hUsd: prevMap.get('lido')?.tvl_usd ?? null,
+    prevTvl24hUsd: prevMap.get('aave-v3-arbitrum')?.tvl_usd ?? null,
     checkedAt,
   });
   const skyTvlAlert = evaluateProtocolTvl({
@@ -896,18 +894,18 @@ export async function syncSecuritySentinel(
   });
   const skyAlert = mergeSkySusdsAlerts(skyTvlAlert, skyPegAlert);
 
+  const lidoAlert = evaluateProtocolTvl({
+    protocolKey: 'lido-wsteth',
+    protocolLabel: 'Lido (wstETH)',
+    currentTvlUsd: parseTvl(lidoRaw),
+    prevTvl24hUsd: prevMap.get('lido-wsteth')?.tvl_usd ?? null,
+    checkedAt,
+  });
   const pendleAlert = evaluateProtocolTvl({
     protocolKey: 'pendle',
     protocolLabel: 'Pendle',
     currentTvlUsd: parseTvl(pendleRaw),
     prevTvl24hUsd: prevMap.get('pendle')?.tvl_usd ?? null,
-    checkedAt,
-  });
-  const hypeAlert = evaluateProtocolTvl({
-    protocolKey: 'hyperliquid',
-    protocolLabel: 'Hyperliquid',
-    currentTvlUsd: parseTvl(hypeRaw),
-    prevTvl24hUsd: prevMap.get('hyperliquid')?.tvl_usd ?? null,
     checkedAt,
   });
   const wbtcAlert = evaluateWbtcPeg({
@@ -916,7 +914,7 @@ export async function syncSecuritySentinel(
     checkedAt,
   });
 
-  return [aaveAlert, lidoAlert, skyAlert, pendleAlert, hypeAlert, wbtcAlert];
+  return [aaveAlert, skyAlert, lidoAlert, pendleAlert, wbtcAlert];
 }
 
 export interface TelegramTriggerResponse {

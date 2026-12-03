@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ACTIVE_SENTINEL_PROTOCOLS,
   evaluateProtocolTvl,
   evaluateSusdsPeg,
   evaluateWbtcPeg,
   mergeSkySusdsAlerts,
   summarizeSentinelAlerts,
 } from '@/lib/sentinelEngine';
+import type { ProtocolAlertRow } from '@/lib/advisorAssets';
 
 describe('sentinelEngine — Protocol Exploit Sentinel (Phase 4.6)', () => {
   it('flags WARNING on >10% TVL drop, CRITICAL on >20% TVL drop, and never false-OK on null', () => {
@@ -92,6 +94,81 @@ describe('sentinelEngine — Protocol Exploit Sentinel (Phase 4.6)', () => {
     expect(summary.overallSeverity).toBe('CRITICAL');
     expect(summary.criticalAlerts).toHaveLength(1);
     expect(summary.warningAlerts).toHaveLength(0);
+    expect(summary.okCount).toBe(1);
+    expect(summary.checkedCount).toBe(2);
+    expect(summary.totalProtocols).toBe(5);
     expect(summary.latestCheckedAt).toBe('2026-12-02T06:00:00Z');
+  });
+
+  it('derives dynamic 5/5 OK counts from the exact 5 active monitored protocols and ignores removed 6th protocols', () => {
+    expect(ACTIVE_SENTINEL_PROTOCOLS.map((p) => p.label)).toEqual([
+      'Aave V3',
+      'Sky / sUSDS',
+      'Lido (wstETH)',
+      'Pendle',
+      'WBTC Peg (Arbitrum)',
+    ]);
+
+    const ts = '2026-12-03T03:00:00Z';
+    const staleRemovedProtocol = {
+      checked_at: ts,
+      protocol_key: 'hyperliquid',
+      protocol_label: 'Hyperliquid',
+      tvl_usd: null,
+      tvl_change_24h_pct: null,
+      peg_price_usd: null,
+      peg_deviation_pct: null,
+      severity: 'WARNING',
+      message: 'Stale removed 6th protocol',
+    } as unknown as ProtocolAlertRow;
+
+    const summary = summarizeSentinelAlerts([
+      evaluateProtocolTvl({
+        protocolKey: 'aave-v3-arbitrum',
+        protocolLabel: 'Aave V3',
+        currentTvlUsd: 12_000_000_000,
+        prevTvl24hUsd: 12_100_000_000,
+        checkedAt: ts,
+      }),
+      mergeSkySusdsAlerts(
+        evaluateProtocolTvl({
+          protocolKey: 'sky-susds',
+          protocolLabel: 'Sky / sUSDS',
+          currentTvlUsd: 5_000_000_000,
+          prevTvl24hUsd: 5_010_000_000,
+          checkedAt: ts,
+        }),
+        evaluateSusdsPeg({ susdsPriceUsd: 1.05, checkedAt: ts }),
+      ),
+      evaluateProtocolTvl({
+        protocolKey: 'lido-wsteth',
+        protocolLabel: 'Lido (wstETH)',
+        currentTvlUsd: 28_000_000_000,
+        prevTvl24hUsd: 28_200_000_000,
+        checkedAt: ts,
+      }),
+      evaluateProtocolTvl({
+        protocolKey: 'pendle',
+        protocolLabel: 'Pendle',
+        currentTvlUsd: 4_200_000_000,
+        prevTvl24hUsd: 4_250_000_000,
+        checkedAt: ts,
+      }),
+      evaluateWbtcPeg({ wbtcPriceUsd: 92050, btcPriceUsd: 92000, checkedAt: ts }),
+      staleRemovedProtocol,
+    ]);
+
+    expect(summary.totalProtocols).toBe(5);
+    expect(summary.checkedCount).toBe(5);
+    expect(summary.okCount).toBe(5);
+    expect(summary.overallSeverity).toBe('OK');
+    expect(summary.alerts).toHaveLength(5);
+    expect(summary.alerts.map((a) => a.protocol_label)).toEqual([
+      'Aave V3',
+      'Sky / sUSDS',
+      'Lido (wstETH)',
+      'Pendle',
+      'WBTC Peg (Arbitrum)',
+    ]);
   });
 });

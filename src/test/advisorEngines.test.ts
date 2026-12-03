@@ -177,6 +177,63 @@ describe('Phase 2 — Cycle Engine & Dynamic Scoring Engine', () => {
     expect(hypeOrder?.asset.network).toBe('HYPEREVM');
     expect(plan.hyperevmTotalUsd).toBeGreaterThan(0);
   });
+
+  it('enforces Krok 0 (BTC < 200W SMA) by pausing BOTH High-Beta and Satellite altcoins and reflowing weekly USD into CORE (BTC)', () => {
+    const bearBelow200wMarket = makeMarketFixture({
+      btc_price_usd: 54000,
+      btc_200w_sma: 60000,
+      btc_50d_ema: 62000,
+      btc_weekly_rsi: 31,
+      mstr_mnav: 1.15, // no MSTRx discount -> 100% into CORE BTC
+    });
+    const cycle = evaluateBtcCycle(DEFAULT_SYSTEM_STATE, bearBelow200wMarket, 65);
+    expect(cycle.phase).toBe('BEAR_MARKET');
+    expect(cycle.above200wSma).toBe(false);
+
+    const scoring = computeDynamicScores(bearBelow200wMarket, cycle, { BTC: 65 }, true);
+    expect(scoring.krok0MacroGateClosed).toBe(true);
+
+    // All Satellites AND High-Beta MUST be paused with 0% weight
+    for (const sym of ['wstETH', 'SOL', 'AAVE', 'LINK', 'HYPE', 'PENDLE', 'RENDER'] as const) {
+      expect(scoring.bySymbol[sym].eligible).toBe(false);
+      expect(scoring.bySymbol[sym].dynamicWeightPct).toBe(0);
+      expect(scoring.bySymbol[sym].blockedReasonSk).toContain('Krok 0');
+    }
+
+    // CORE (BTC) absorbs 100% of weekly allocation & records exact reflow
+    expect(scoring.bySymbol.BTC.eligible).toBe(true);
+    expect(scoring.bySymbol.BTC.dynamicWeightPct).toBe(100);
+    expect(scoring.krok0ReflowWeightPct).toBeGreaterThan(50);
+
+    const plan = buildWeeklyExecutionPlan(200, 0, bearBelow200wMarket, cycle, scoring);
+    expect(plan.orders).toHaveLength(1);
+    expect(plan.orders[0].asset.symbol).toBe('BTC');
+    expect(plan.orders[0].totalUsd).toBe(200);
+    expect(plan.krok0ReflowUsd).toBeGreaterThan(100);
+    expect(plan.krok0ReflowUsd).toBeLessThanOrEqual(200);
+
+    // Even when MSTR mNAV < 0.85 triggers contrarian MSTRx carve, redirected Satellite/High-Beta
+    // reflow stays 100% in CORE (BTC), keeping CORE (BTC) dominant (>80%) while MSTRx stays 100% Market.
+    const bearDiscountMarket = makeMarketFixture({
+      btc_price_usd: 54000,
+      btc_200w_sma: 60000,
+      btc_50d_ema: 62000,
+      btc_weekly_rsi: 31,
+      mstr_mnav: 0.74,
+    });
+    const discountCycle = evaluateBtcCycle(DEFAULT_SYSTEM_STATE, bearDiscountMarket, 65);
+    const discountScoring = computeDynamicScores(bearDiscountMarket, discountCycle, { BTC: 65 }, true);
+    expect(discountScoring.bySymbol.BTC.dynamicWeightPct).toBeGreaterThan(80);
+    expect(discountScoring.bySymbol.MSTRx.dynamicWeightPct).toBeLessThan(20);
+    const discountPlan = buildWeeklyExecutionPlan(350, 0, bearDiscountMarket, discountCycle, discountScoring);
+    const btcLine = discountPlan.orders.find((o) => o.asset.symbol === 'BTC');
+    const mstrxLine = discountPlan.orders.find((o) => o.asset.symbol === 'MSTRx');
+    expect(btcLine?.totalUsd).toBeGreaterThan(300);
+    expect(mstrxLine?.totalUsd).toBeGreaterThanOrEqual(20);
+    expect(mstrxLine?.limitUsd).toBe(0);
+    expect(mstrxLine?.marketSplitPct).toBe(100);
+    expect(discountPlan.krok0ReflowUsd).toBeGreaterThan(250);
+  });
 });
 
 describe('Phase 3 & 4.5/4.7 — Execution Engine, Net Equity Rotation & Alpha Chart', () => {
@@ -400,7 +457,7 @@ describe('Phase 4 & 4.5-4.8 — Capitulation, Vault, Leverage/Sentinel/Briefing 
         {
           id: 's1',
           checked_at: '2026-12-02T06:00:00Z',
-          protocol_key: 'aave-v3',
+          protocol_key: 'aave-v3-arbitrum',
           protocol_label: 'Aave V3',
           tvl_usd: 12000000000,
           tvl_change_24h_pct: -1.1,

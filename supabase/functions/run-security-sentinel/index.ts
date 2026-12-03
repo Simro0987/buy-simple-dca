@@ -155,20 +155,30 @@ Deno.serve(async (req) => {
     const ETH_SUSDS = 'ethereum:0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD';
     const CG_BTC = 'coingecko:bitcoin';
 
-    // Parallel lightweight DefiLlama checks (4s strict timeout each)
-    const [aaveTvl, lidoTvl, skyTvl, pendleTvl, hypeTvl, prices] = await Promise.all([
+    // Parallel lightweight DefiLlama checks (5 active monitored protocols, 4s strict timeout each)
+    const [aaveTvl, lidoTvl, skyTvl, pendleTvl, prices] = await Promise.all([
       fetchLlamaTvl('aave-v3'),
       fetchLlamaTvl('lido'),
       fetchLlamaTvl('sky-lending').then((v) => v ?? fetchLlamaTvl('makerdao')),
       fetchLlamaTvl('pendle'),
-      fetchLlamaTvl('hyperliquid-bridge').then((v) => v ?? fetchLlamaTvl('hyperliquid')),
       fetchLlamaCoins([ARB_WBTC, ETH_SUSDS, CG_BTC]),
     ]);
 
-    const aaveAlert = evaluateTvl('aave-v3', 'Aave V3', aaveTvl, prevByKey['aave-v3']?.tvl_usd ?? null, checkedAt);
-    const lidoAlert = evaluateTvl('lido', 'Lido', lidoTvl, prevByKey['lido']?.tvl_usd ?? null, checkedAt);
+    const aaveAlert = evaluateTvl(
+      'aave-v3-arbitrum',
+      'Aave V3',
+      aaveTvl,
+      prevByKey['aave-v3-arbitrum']?.tvl_usd ?? prevByKey['aave-v3']?.tvl_usd ?? null,
+      checkedAt,
+    );
+    const lidoAlert = evaluateTvl(
+      'lido-wsteth',
+      'Lido (wstETH)',
+      lidoTvl,
+      prevByKey['lido-wsteth']?.tvl_usd ?? prevByKey['lido']?.tvl_usd ?? null,
+      checkedAt,
+    );
     const pendleAlert = evaluateTvl('pendle', 'Pendle', pendleTvl, prevByKey['pendle']?.tvl_usd ?? null, checkedAt);
-    const hypeAlert = evaluateTvl('hyperliquid', 'Hyperliquid', hypeTvl, prevByKey['hyperliquid']?.tvl_usd ?? null, checkedAt);
 
     // Sky / sUSDS: combine TVL + peg check
     const skyTvlAlert = evaluateTvl('sky-susds', 'Sky / sUSDS', skyTvl, prevByKey['sky-susds']?.tvl_usd ?? null, checkedAt);
@@ -218,7 +228,7 @@ Deno.serve(async (req) => {
       wbtcAlert = {
         checked_at: checkedAt,
         protocol_key: 'wbtc-peg',
-        protocol_label: 'WBTC Peg',
+        protocol_label: 'WBTC Peg (Arbitrum)',
         tvl_usd: null,
         tvl_change_24h_pct: null,
         peg_price_usd: wbtcPrice,
@@ -239,7 +249,7 @@ Deno.serve(async (req) => {
       wbtcAlert = {
         checked_at: checkedAt,
         protocol_key: 'wbtc-peg',
-        protocol_label: 'WBTC Peg',
+        protocol_label: 'WBTC Peg (Arbitrum)',
         tvl_usd: null,
         tvl_change_24h_pct: null,
         peg_price_usd: Number(wbtcPrice.toFixed(2)),
@@ -251,10 +261,9 @@ Deno.serve(async (req) => {
 
     const alerts: ProtocolAlertRecord[] = [
       aaveAlert,
-      lidoAlert,
       skyAlert,
+      lidoAlert,
       pendleAlert,
-      hypeAlert,
       wbtcAlert,
     ];
 

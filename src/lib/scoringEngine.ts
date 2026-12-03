@@ -26,6 +26,8 @@ export interface ScoredAssetResult {
 export interface ScoringEngineResult {
   sanityBlocked: boolean;
   coreBtcFloorEnforced: boolean;
+  krok0MacroGateClosed: boolean;
+  krok0ReflowWeightPct: number;
   mstrMnav: number | null;
   mstrCarveRuleSk: string;
   nasdaqOpen: boolean;
@@ -50,10 +52,20 @@ export function computeDynamicScores(
   // Core BTC floor (50% / 52% hysteresis) uses Net Equity share from rotationEngine
   const coreBtcFloorEnforced = hasAnyDcaHoldings && cycle.btcFloorActive;
 
+  // Krok 0 (BTC Macro Gate): closed whenever BTC < 200W SMA (or cycle hysteresis flags !above200wSma)
+  const krok0MacroGateClosed =
+    !cycle.above200wSma ||
+    Boolean(
+      market?.btc_price_usd &&
+        market?.btc_200w_sma &&
+        market.btc_price_usd < market.btc_200w_sma,
+    );
+
   // Filter DCA assets strictly by active list (BTC permanently locked ON)
   const activeDcaAssets = resolveActiveDcaAssets(activeSymbols);
 
   const intermediate: ScoredAssetResult[] = [];
+  const pausedByKrok0Map = new Map<string, number>();
 
   for (const asset of activeDcaAssets) {
     const metrics = assetsMap?.[asset.symbol];
@@ -66,6 +78,7 @@ export function computeDynamicScores(
     let blockedReasonSk: string | null = null;
     let valueTrapStatus: 'NONE' | 'DAMPED_HALF' | 'BLOCKED' = 'NONE';
     let macroDamperActive = false;
+    let pausedByMacroGate = false;
 
     if (sanityBlocked || !metrics || !metrics.sanity_ok || !metrics.price_usd || metrics.price_usd <= 0) {
       eligible = false;
@@ -76,9 +89,16 @@ export function computeDynamicScores(
     } else if (asset.portfolioCapPct !== null && currentSharePct >= asset.portfolioCapPct) {
       eligible = false;
       blockedReasonSk = `Dosiahnutý strop portfólia (${asset.portfolioCapPct} %)`;
-    } else if (asset.category === 'HIGH_BETA' && (!cycle.above200wSma || !cycle.above50dEma)) {
+    } else if ((asset.category === 'SATELLITE' || asset.category === 'HIGH_BETA') && krok0MacroGateClosed) {
       eligible = false;
-      blockedReasonSk = 'Makro brána: BTC pod 200W SMA alebo 50D EMA';
+      macroDamperActive = true;
+      pausedByMacroGate = true;
+      blockedReasonSk = 'Krok 0 (Makro brána): BTC pod 200W SMA → presmerované do CORE (BTC)';
+    } else if (asset.category === 'HIGH_BETA' && !cycle.above50dEma) {
+      eligible = false;
+      macroDamperActive = true;
+      pausedByMacroGate = true;
+      blockedReasonSk = 'Makro brána: BTC pod 50D EMA → presmerované do CORE (BTC)';
     } else if (
       (asset.category === 'SATELLITE' || asset.category === 'HIGH_BETA') &&
       metrics.change_7d_pct !== null &&
@@ -117,9 +137,7 @@ export function computeDynamicScores(
     // MSTRx is carved from Core BTC via mNAV; BMNR (when active) scores alongside eligible assets
     let effectiveScore = eligible && !isMstr ? rawScore : 0;
 
-    // Value-Trap filter for Satellites & High-Beta
-    if (
-      eligible &&
+    const isValueTrapped =
       (asset.category === 'SATELLITE' || asset.category === 'HIGH_BETA') &&
       metrics?.price_btc !== null &&
       metrics?.price_btc !== undefined &&
@@ -128,8 +146,10 @@ export function computeDynamicScores(
       metrics?.alt_btc_90d_low !== null &&
       metrics?.alt_btc_90d_low !== undefined &&
       metrics.price_btc < metrics.alt_btc_20w_sma &&
-      metrics.price_btc <= metrics.alt_btc_90d_low * 1.02
-    ) {
+      metrics.price_btc <= metrics.alt_btc_90d_low * 1.02;
+
+    // Value-Trap filter for Satellites & High-Beta
+    if (eligible && isValueTrapped) {
       if (asset.category === 'SATELLITE') {
         valueTrapStatus = 'DAMPED_HALF';
         effectiveScore *= 0.5;
@@ -141,10 +161,21 @@ export function computeDynamicScores(
       }
     }
 
-    // Satellite macro damper (0.5x when BTC < 200W SMA)
-    if (eligible && asset.category === 'SATELLITE' && !cycle.above200wSma) {
-      macroDamperActive = true;
-      effectiveScore *= 0.5;
+    // Track exact hypothetical score of Krok 0 paused altcoins (if not also falling-knife or value-trap blocked)
+    if (pausedByMacroGate && !isMstr) {
+      const isFallingKnife =
+        metrics?.change_7d_pct !== null &&
+        metrics?.change_7d_pct !== undefined &&
+        metrics.change_7d_pct <= -10;
+      if (!isFallingKnife) {
+        if (asset.category === 'HIGH_BETA' && isValueTrapped) {
+          pausedByKrok0Map.set(asset.symbol, 0);
+        } else if (asset.category === 'SATELLITE' && isValueTrapped) {
+          pausedByKrok0Map.set(asset.symbol, rawScore * 0.5);
+        } else {
+          pausedByKrok0Map.set(asset.symbol, rawScore);
+        }
+      }
     }
 
     intermediate.push({
@@ -185,10 +216,26 @@ export function computeDynamicScores(
     }
   }
 
-  // Contrarian MSTRx carving from Core BTC dynamic weight
-  let mstrCarveRuleSk = 'mNAV nedostupné — 0 % z Core BTC';
+  // Compute exact Krok 0 reflow share from paused Satellites + High-Beta BEFORE MSTRx carve
+  // so redirected altcoin capital flows directly into CORE (BTC / WBTC) without leaking into MSTRx.
   const btcRow = intermediate.find((r) => r.asset.symbol === 'BTC');
   const mstrRow = intermediate.find((r) => r.asset.symbol === 'MSTRx');
+  let krok0ReflowWeightPct = 0;
+  if (!sanityBlocked && !coreBtcFloorEnforced && btcRow && pausedByKrok0Map.size > 0) {
+    const activeNonMstrScoreSum = intermediate.reduce(
+      (acc, r) => acc + (r.asset.symbol === 'MSTRx' ? 0 : r.effectiveScore),
+      0,
+    );
+    let pausedScoreSum = 0;
+    for (const s of pausedByKrok0Map.values()) pausedScoreSum += s;
+    const ungatedScoreSum = activeNonMstrScoreSum + pausedScoreSum;
+    if (pausedScoreSum > 0 && ungatedScoreSum > 0 && btcRow.effectiveScore > 0) {
+      krok0ReflowWeightPct = Number(((pausedScoreSum / ungatedScoreSum) * 100).toFixed(2));
+    }
+  }
+
+  // Contrarian MSTRx carving from Core BTC organic (pre-reflow) dynamic weight
+  let mstrCarveRuleSk = 'mNAV nedostupné — 0 % z Core BTC';
 
   if (mstrRow && btcRow && !sanityBlocked) {
     if (coreBtcFloorEnforced) {
@@ -205,14 +252,16 @@ export function computeDynamicScores(
       mstrCarveRuleSk = `mNAV ${mstrMnav.toFixed(2)}× > 0.95× → 0 % z Core BTC`;
     } else {
       const carveRatio = mstrMnav < 0.85 ? 0.5 : 0.25;
-      const carvedWeight = btcRow.dynamicWeightPct * carveRatio;
+      // Carve only from Core BTC's organic weight; Krok 0 altcoin reflow stays 100% in CORE (BTC / WBTC)
+      const organicBtcWeightPct = Math.max(0, btcRow.dynamicWeightPct - krok0ReflowWeightPct);
+      const carvedWeight = organicBtcWeightPct * carveRatio;
       btcRow.dynamicWeightPct -= carvedWeight;
       mstrRow.dynamicWeightPct = carvedWeight;
       mstrRow.mstrCarvePctOfBtc = carveRatio * 100;
       mstrCarveRuleSk =
         carveRatio === 0.5
-          ? `mNAV ${mstrMnav.toFixed(2)}× < 0.85× → 50 % váhy Core BTC do MSTRx`
-          : `mNAV ${mstrMnav.toFixed(2)}× (0.85–0.95×) → 25 % váhy Core BTC do MSTRx`;
+          ? `mNAV ${mstrMnav.toFixed(2)}× < 0.85× → 50 % organickej váhy Core BTC do MSTRx`
+          : `mNAV ${mstrMnav.toFixed(2)}× (0.85–0.95×) → 25 % organickej váhy Core BTC do MSTRx`;
     }
   }
 
@@ -238,6 +287,8 @@ export function computeDynamicScores(
   return {
     sanityBlocked,
     coreBtcFloorEnforced,
+    krok0MacroGateClosed,
+    krok0ReflowWeightPct,
     mstrMnav,
     mstrCarveRuleSk,
     nasdaqOpen,

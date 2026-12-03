@@ -45,6 +45,7 @@ export interface ExecutionPlanResult {
   savedToReserveUsd: number;
   boostFromReserveUsd: number;
   effectiveDeployUsd: number;
+  krok0ReflowUsd: number;
   redirectCoreBtcToSusds: boolean;
   orders: ExecutionOrderLine[];
   droppedAssetsSk: string[];
@@ -122,6 +123,7 @@ export function buildWeeklyExecutionPlan(
       savedToReserveUsd,
       boostFromReserveUsd,
       effectiveDeployUsd,
+      krok0ReflowUsd: 0,
       redirectCoreBtcToSusds,
       orders: [],
       droppedAssetsSk: [],
@@ -172,6 +174,7 @@ export function buildWeeklyExecutionPlan(
       savedToReserveUsd,
       boostFromReserveUsd,
       effectiveDeployUsd,
+      krok0ReflowUsd: 0,
       redirectCoreBtcToSusds,
       orders: [],
       droppedAssetsSk: [
@@ -282,7 +285,7 @@ export function buildWeeklyExecutionPlan(
     else if (net === 'NEAR') nearTotalUsd += o.totalUsd;
   }
 
-  const networkTotals: NetworkAllocationTotal[] = [
+  const rawNetworkTotals: NetworkAllocationTotal[] = [
     {
       network: 'ARBITRUM',
       labelSk: 'Arbitrum One',
@@ -307,7 +310,19 @@ export function buildWeeklyExecutionPlan(
       venueSk: 'Ref / Rhea Finance',
       totalUsd: Number(nearTotalUsd.toFixed(2)),
     },
-  ].filter((n) => n.totalUsd > 0);
+  ];
+  const networkTotals = rawNetworkTotals.filter((n) => n.totalUsd > 0);
+
+  const btcOrderLine = orders.find((o) => o.asset.symbol === 'BTC' && !o.redirectedToSusds);
+  const krok0ReflowUsd =
+    btcOrderLine && scoring.krok0ReflowWeightPct > 0
+      ? Number(
+          Math.min(
+            btcOrderLine.totalUsd,
+            (effectiveDeployUsd * scoring.krok0ReflowWeightPct) / 100,
+          ).toFixed(2),
+        )
+      : 0;
 
   return {
     sanityBlocked: false,
@@ -320,6 +335,7 @@ export function buildWeeklyExecutionPlan(
     savedToReserveUsd,
     boostFromReserveUsd,
     effectiveDeployUsd,
+    krok0ReflowUsd,
     redirectCoreBtcToSusds,
     orders,
     droppedAssetsSk,

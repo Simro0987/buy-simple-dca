@@ -210,20 +210,9 @@ export function AdvisorScreen({
     [scoring.assets],
   );
 
-  // Krok 0 Macro Reflow into CORE (BTC): estimate redirected USD from paused Satellite / High-Beta
-  const btcUnder200wSma = Boolean(
-    market?.btc_price_usd &&
-      market?.btc_200w_sma &&
-      market.btc_price_usd < market.btc_200w_sma,
-  );
-  const krok0ReflowUsd = useMemo(() => {
-    if (!btcUnder200wSma && pausedAltcoins.length === 0) return 0;
-    const btcOrder = effectiveOrders.find((o) => o.asset.symbol === 'BTC');
-    if (!btcOrder) return 0;
-    const baselineCoreShare = 0.6;
-    const reflow = Math.max(0, btcOrder.totalUsd - execution.effectiveDeployUsd * baselineCoreShare);
-    return Number(reflow.toFixed(2));
-  }, [btcUnder200wSma, pausedAltcoins.length, effectiveOrders, execution.effectiveDeployUsd]);
+  // Krok 0 Macro Reflow into CORE (BTC): exact USD redirected from paused Satellites / High-Beta
+  const btcUnder200wSma = scoring.krok0MacroGateClosed;
+  const krok0ReflowUsd = execution.krok0ReflowUsd;
 
   const smartVsPlain = useMemo(
     () =>
@@ -667,6 +656,7 @@ export function AdvisorScreen({
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <span
+              data-testid="exploit-sentinel-badge"
               className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border data-value whitespace-nowrap ${
                 sentinelSummary.overallSeverity === 'CRITICAL'
                   ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
@@ -675,11 +665,12 @@ export function AdvisorScreen({
                     : 'bg-emerald-500/12 text-emerald-300 border-emerald-500/28'
               }`}
             >
-              {sentinelSummary.alerts.length === 0
-                ? '0/6 ČAKÁ'
-                : sentinelSummary.overallSeverity === 'OK'
-                  ? `${sentinelSummary.alerts.length}/6 OK`
-                  : `${sentinelSummary.alerts.length}/6 ${sentinelSummary.overallSeverity}`}
+              {sentinelSummary.checkedCount === 0
+                ? `0/${sentinelSummary.totalProtocols} ČAKÁ`
+                : sentinelSummary.overallSeverity === 'OK' &&
+                    sentinelSummary.okCount === sentinelSummary.totalProtocols
+                  ? `${sentinelSummary.okCount}/${sentinelSummary.totalProtocols} OK`
+                  : `${sentinelSummary.okCount}/${sentinelSummary.totalProtocols} ${sentinelSummary.overallSeverity}`}
             </span>
             {sentinelOpen ? (
               <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
@@ -1149,7 +1140,7 @@ export function AdvisorScreen({
                     </div>
                   )}
 
-                  {/* Phase 4.12: Concise Prečo limit?, S1 Support / R1 Resist & Kde stakovať */}
+                  {/* Phase 4.13.1: Hide Prečo limit? on 100% Market cards (limitUsd <= 0); keep S1/R1 & Kde stakovať pills */}
                   {(() => {
                     const hints = computeStakingAndLevels({
                       symbol: order.asset.symbol,
@@ -1157,11 +1148,17 @@ export function AdvisorScreen({
                       limitPriceUsd: order.limitPriceUsd,
                       market,
                     });
+                    const hasLimitOrder = order.limitUsd > 0 && order.limitPriceUsd !== null;
                     return (
                       <div className="rounded-xl bg-[#0B0F17] border border-white/[0.05] px-3 py-2 space-y-1.5 text-[11px]">
-                        <p className="text-zinc-400 leading-snug">
-                          <strong className="text-zinc-200">Prečo limit?</strong> {hints.whyLimitSk}
-                        </p>
+                        {hasLimitOrder && (
+                          <p
+                            data-testid={`why-limit-${order.asset.symbol}`}
+                            className="text-zinc-400 leading-snug"
+                          >
+                            <strong className="text-zinc-200">Prečo limit?</strong> {hints.whyLimitSk}
+                          </p>
+                        )}
                         <div className="flex flex-wrap items-center gap-1.5 text-[10px] data-value">
                           {hints.supportS1Usd !== null && (
                             <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
@@ -1344,7 +1341,7 @@ export function AdvisorScreen({
                             <p>
                               <strong className="text-zinc-200">Krok 0 (Makro brána):</strong>{' '}
                               {btcUnder200wSma
-                                ? 'BTC pod 200W SMA — kapitál presmerovaný do CORE BTC.'
+                                ? 'BTC pod 200W SMA — Satelity aj High-Beta pozastavené, kapitál presmerovaný do CORE BTC.'
                                 : 'Makro brána otvorená.'}
                             </p>
                             <p>

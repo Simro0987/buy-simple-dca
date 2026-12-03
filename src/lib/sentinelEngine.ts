@@ -1,7 +1,47 @@
 import type { ProtocolAlertRow, ProtocolKey, SentinelSeverity } from '@/lib/advisorAssets';
 
+export interface ActiveSentinelProtocolDef {
+  key: ProtocolKey;
+  label: string;
+}
+
+/**
+ * Exact set of active protocols monitored by Exploit Sentinel (5 checks total).
+ * UI counters (e.g. `5/5 OK`) derive dynamically from this list.
+ */
+export const ACTIVE_SENTINEL_PROTOCOLS: readonly ActiveSentinelProtocolDef[] = [
+  { key: 'aave-v3-arbitrum', label: 'Aave V3' },
+  { key: 'sky-susds', label: 'Sky / sUSDS' },
+  { key: 'lido-wsteth', label: 'Lido (wstETH)' },
+  { key: 'pendle', label: 'Pendle' },
+  { key: 'wbtc-peg', label: 'WBTC Peg (Arbitrum)' },
+] as const;
+
+const ACTIVE_SENTINEL_KEY_SET = new Set<ProtocolKey>(
+  ACTIVE_SENTINEL_PROTOCOLS.map((p) => p.key),
+);
+
+const LEGACY_SENTINEL_KEY_MAP: Record<string, ProtocolKey> = {
+  'aave-v3': 'aave-v3-arbitrum',
+  'aave-v3-arbitrum': 'aave-v3-arbitrum',
+  'sky-susds': 'sky-susds',
+  lido: 'lido-wsteth',
+  'lido-wsteth': 'lido-wsteth',
+  pendle: 'pendle',
+  'wbtc-peg': 'wbtc-peg',
+};
+
+const LABEL_BY_PROTOCOL_KEY: Record<ProtocolKey, string> = Object.fromEntries(
+  ACTIVE_SENTINEL_PROTOCOLS.map((p) => [p.key, p.label]),
+) as Record<ProtocolKey, string>;
+
+export function normalizeSentinelProtocolKey(rawKey: string): ProtocolKey | null {
+  const mapped = LEGACY_SENTINEL_KEY_MAP[String(rawKey ?? '').trim().toLowerCase()];
+  return mapped && ACTIVE_SENTINEL_KEY_SET.has(mapped) ? mapped : null;
+}
+
 export interface ProtocolTvlInput {
-  protocolKey: Exclude<ProtocolKey, 'wbtc-peg'>;
+  protocolKey: Exclude<ProtocolKey, 'wbtc-peg'> | 'aave-v3' | 'lido';
   protocolLabel: string;
   currentTvlUsd: number | null;
   prevTvl24hUsd?: number | null;
@@ -26,6 +66,9 @@ export interface SentinelSummary {
   alerts: ProtocolAlertRow[];
   criticalAlerts: ProtocolAlertRow[];
   warningAlerts: ProtocolAlertRow[];
+  okCount: number;
+  checkedCount: number;
+  totalProtocols: number;
   latestCheckedAt: string | null;
 }
 
@@ -35,6 +78,7 @@ export interface SentinelSummary {
  */
 export function evaluateProtocolTvl(input: ProtocolTvlInput): ProtocolAlertRow {
   const checkedAt = input.checkedAt ?? new Date().toISOString();
+  const canonicalKey = normalizeSentinelProtocolKey(input.protocolKey) ?? 'aave-v3-arbitrum';
   const currentTvl =
     input.currentTvlUsd !== null && Number.isFinite(input.currentTvlUsd) && input.currentTvlUsd > 0
       ? input.currentTvlUsd
@@ -43,7 +87,7 @@ export function evaluateProtocolTvl(input: ProtocolTvlInput): ProtocolAlertRow {
   if (currentTvl === null) {
     return {
       checked_at: checkedAt,
-      protocol_key: input.protocolKey,
+      protocol_key: canonicalKey,
       protocol_label: input.protocolLabel,
       tvl_usd: null,
       tvl_change_24h_pct: null,
@@ -79,7 +123,7 @@ export function evaluateProtocolTvl(input: ProtocolTvlInput): ProtocolAlertRow {
 
   return {
     checked_at: checkedAt,
-    protocol_key: input.protocolKey,
+    protocol_key: canonicalKey,
     protocol_label: input.protocolLabel,
     tvl_usd: Number(currentTvl.toFixed(2)),
     tvl_change_24h_pct: derivedChangePct,
@@ -108,7 +152,7 @@ export function evaluateWbtcPeg(input: WbtcPegInput): ProtocolAlertRow {
     return {
       checked_at: checkedAt,
       protocol_key: 'wbtc-peg',
-      protocol_label: 'WBTC Peg',
+      protocol_label: 'WBTC Peg (Arbitrum)',
       tvl_usd: null,
       tvl_change_24h_pct: null,
       peg_price_usd: wbtc,
@@ -135,7 +179,7 @@ export function evaluateWbtcPeg(input: WbtcPegInput): ProtocolAlertRow {
   return {
     checked_at: checkedAt,
     protocol_key: 'wbtc-peg',
-    protocol_label: 'WBTC Peg',
+    protocol_label: 'WBTC Peg (Arbitrum)',
     tvl_usd: null,
     tvl_change_24h_pct: null,
     peg_price_usd: Number(wbtc.toFixed(2)),
@@ -230,13 +274,40 @@ export function mergeSkySusdsAlerts(tvlAlert: ProtocolAlertRow, pegAlert: Protoc
 }
 
 export function summarizeSentinelAlerts(alerts: ProtocolAlertRow[]): SentinelSummary {
-  const criticalAlerts = alerts.filter((a) => a.severity === 'CRITICAL');
-  const warningAlerts = alerts.filter((a) => a.severity === 'WARNING');
+  const latestByKey = new Map<ProtocolKey, ProtocolAlertRow>();
+  for (const row of alerts) {
+    const canonicalKey = normalizeSentinelProtocolKey(row.protocol_key);
+    if (!canonicalKey) continue; // Ignore stale/removed protocols (e.g. hyperliquid)
+    const normalizedRow: ProtocolAlertRow = {
+      ...row,
+      protocol_key: canonicalKey,
+      protocol_label: LABEL_BY_PROTOCOL_KEY[canonicalKey],
+    };
+    const existing = latestByKey.get(canonicalKey);
+    if (
+      !existing ||
+      new Date(normalizedRow.checked_at).getTime() >= new Date(existing.checked_at).getTime()
+    ) {
+      latestByKey.set(canonicalKey, normalizedRow);
+    }
+  }
+
+  const activeAlerts: ProtocolAlertRow[] = [];
+  for (const def of ACTIVE_SENTINEL_PROTOCOLS) {
+    const match = latestByKey.get(def.key);
+    if (match) activeAlerts.push(match);
+  }
+
+  const criticalAlerts = activeAlerts.filter((a) => a.severity === 'CRITICAL');
+  const warningAlerts = activeAlerts.filter((a) => a.severity === 'WARNING');
+  const okCount = activeAlerts.filter((a) => a.severity === 'OK').length;
+  const totalProtocols = ACTIVE_SENTINEL_PROTOCOLS.length;
+  const checkedCount = activeAlerts.length;
   const overallSeverity: SentinelSeverity =
     criticalAlerts.length > 0 ? 'CRITICAL' : warningAlerts.length > 0 ? 'WARNING' : 'OK';
 
   let latestCheckedAt: string | null = null;
-  for (const a of alerts) {
+  for (const a of activeAlerts) {
     if (!latestCheckedAt || new Date(a.checked_at).getTime() > new Date(latestCheckedAt).getTime()) {
       latestCheckedAt = a.checked_at;
     }
@@ -244,9 +315,12 @@ export function summarizeSentinelAlerts(alerts: ProtocolAlertRow[]): SentinelSum
 
   return {
     overallSeverity,
-    alerts,
+    alerts: activeAlerts,
     criticalAlerts,
     warningAlerts,
+    okCount,
+    checkedCount,
+    totalProtocols,
     latestCheckedAt,
   };
 }
