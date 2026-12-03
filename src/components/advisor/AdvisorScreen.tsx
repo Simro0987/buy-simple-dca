@@ -42,6 +42,7 @@ import type { MarketBuyDraft } from '@/components/advisor/RecordMarketBuyModal';
 import { formatDateSk, formatPct, formatPriceUsd, formatUsd } from '@/components/advisor/formatters';
 import { CopyPill, NetworkBadge, formatDotDecimal } from '@/components/advisor/TerminalPrimitives';
 import { NewsRadarCard } from '@/components/advisor/NewsRadarCard';
+import { TokenLogo } from '@/components/TokenLogo';
 
 interface Props {
   systemState: SystemState;
@@ -101,7 +102,6 @@ const ZONE_GLOW_CLASSES: Record<CycleEvaluationResult['zone']['tone'], string> =
 };
 
 type NetworkFilterTab = 'ALL' | 'ARBITRUM' | 'SOLANA';
-type AllocationMode = 'ALL' | 'BTC_ONLY';
 
 export function AdvisorScreen({
   systemState,
@@ -142,7 +142,6 @@ export function AdvisorScreen({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [budgetText, setBudgetText] = useState<string>(String(weeklyBudgetUsd));
   const [networkTab, setNetworkTab] = useState<NetworkFilterTab>('ALL');
-  const [allocationMode, setAllocationMode] = useState<AllocationMode>('ALL');
   const [expandedSitoSymbol, setExpandedSitoSymbol] = useState<string | null>(null);
 
   const handleBudgetInput = (raw: string) => {
@@ -204,27 +203,7 @@ export function AdvisorScreen({
         : 'border-emerald-500/30 bg-emerald-500/12 text-emerald-300';
 
   const sBtcMarkerPct = Math.max(0, Math.min(100, cycle.sBtc));
-
-  // Phase 4.12: Effective orders applying 1-click ALL / BTC ONLY toggle without mutating engine math
-  const effectiveOrders = useMemo(() => {
-    if (allocationMode === 'ALL' || execution.orders.length === 0) return execution.orders;
-    const btcBase =
-      execution.orders.find((o) => o.asset.symbol === 'BTC') ?? execution.orders[0];
-    if (!btcBase) return [];
-    const totalDeploy = execution.effectiveDeployUsd;
-    const marketRatio = btcBase.totalUsd > 0 ? btcBase.marketUsd / btcBase.totalUsd : 0.6;
-    const marketUsd = Number((totalDeploy * marketRatio).toFixed(2));
-    const limitUsd = Number(Math.max(0, totalDeploy - marketUsd).toFixed(2));
-    return [
-      {
-        ...btcBase,
-        normalizedWeightPct: 100,
-        totalUsd: Number(totalDeploy.toFixed(2)),
-        marketUsd,
-        limitUsd,
-      },
-    ];
-  }, [allocationMode, execution.orders, execution.effectiveDeployUsd]);
+  const effectiveOrders = execution.orders;
 
   const pausedAltcoins = useMemo(
     () => scoring.assets.filter((row) => row.asset.symbol !== 'BTC' && row.dynamicWeightPct <= 0),
@@ -1007,68 +986,11 @@ export function AdvisorScreen({
             Týždenné nákupné príkazy
           </h2>
 
-          {/* Phase 4.12: Clean 1-click ALL / BTC ONLY Mode Toggle */}
-          <div className="flex items-center gap-2 flex-wrap">
-            {scoring.coreBtcFloorEnforced && (
-              <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-amber-500/12 text-amber-300 border border-amber-500/28">
-                100 % Core BTC podlaha
-              </span>
-            )}
-            <div
-              data-testid="allocation-mode-toggle"
-              className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#111620] border border-white/[0.08]"
-            >
-              <button
-                type="button"
-                onClick={() => setAllocationMode('ALL')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
-                  allocationMode === 'ALL'
-                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                    : 'text-zinc-400 border border-transparent hover:text-zinc-200'
-                }`}
-              >
-                ALL
-              </button>
-              <button
-                type="button"
-                onClick={() => setAllocationMode('BTC_ONLY')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
-                  allocationMode === 'BTC_ONLY'
-                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
-                    : 'text-zinc-400 border border-transparent hover:text-zinc-200'
-                }`}
-              >
-                BTC ONLY
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Phase 4.12: Compact 5-step Tok kapitálu (A -> E) Pipeline Strip (Flex-Wrap Safe at 390px) */}
-        <div
-          data-testid="capital-flow-strip"
-          className="rounded-xl bg-[#111620] border border-white/[0.06] px-3 py-2 flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-300"
-        >
-          <span className="font-semibold text-zinc-400 mr-1">Tok kapitálu (A→E):</span>
-          <span className="px-2 py-0.5 rounded-md bg-white/[0.05] data-value">
-            A. {formatUsd(weeklyBudgetUsd, 0)}
-          </span>
-          <span className="text-zinc-600">→</span>
-          <span className="px-2 py-0.5 rounded-md bg-white/[0.05]">
-            B. {allocationMode === 'BTC_ONLY' ? '100% BTC' : execution.modeLabelSk}
-          </span>
-          <span className="text-zinc-600">→</span>
-          <span className="px-2 py-0.5 rounded-md bg-white/[0.05]">
-            C. {allocationMode === 'BTC_ONLY' ? 'Core' : 'Core/Sat/HB'}
-          </span>
-          <span className="text-zinc-600">→</span>
-          <span className="px-2 py-0.5 rounded-md bg-white/[0.05] data-value">
-            D. {effectiveOrders.length} aktív
-          </span>
-          <span className="text-zinc-600">→</span>
-          <span className="px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-300">
-            E. MKT/LMT
-          </span>
+          {scoring.coreBtcFloorEnforced && (
+            <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-amber-500/12 text-amber-300 border border-amber-500/28">
+              100 % Core BTC podlaha
+            </span>
+          )}
         </div>
 
         {/* Clean Segmented Network Tabs (Všetky / Arbitrum One / Solana) with exact USD totals */}
@@ -1157,21 +1079,28 @@ export function AdvisorScreen({
                   key={order.asset.symbol}
                   className="rounded-2xl bg-[#111620] border border-white/[0.06] p-4 space-y-3.5"
                 >
-                  {/* Ticket Header: Left symbol + network pill + category; Right bold total USD */}
+                  {/* Ticket Header: Left token logo + symbol + network pill + category; Right bold total USD */}
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-base font-semibold text-white tracking-tight">
-                          {order.redirectedToSusds ? 'sUSDS (z BTC)' : order.asset.symbol}
-                        </span>
-                        <NetworkBadge network={effNet} />
-                        <span className="text-[10px] font-medium uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/[0.06] text-zinc-400">
-                          {order.asset.category}
-                        </span>
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <TokenLogo
+                        symbol={order.redirectedToSusds ? 'sUSDS' : order.asset.symbol}
+                        size="md"
+                        className="mt-0.5"
+                      />
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-base font-semibold text-white tracking-tight">
+                            {order.redirectedToSusds ? 'sUSDS (z BTC)' : order.asset.symbol}
+                          </span>
+                          <NetworkBadge network={effNet} />
+                          <span className="text-[10px] font-medium uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/[0.06] text-zinc-400">
+                            {order.asset.category}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-500">
+                          {order.asset.executionTicker} · {order.asset.dexVenue} · {order.limitNoteSk}
+                        </p>
                       </div>
-                      <p className="text-[11px] text-zinc-500">
-                        {order.asset.executionTicker} · {order.asset.dexVenue} · {order.limitNoteSk}
-                      </p>
                     </div>
 
                     <div className="text-right shrink-0">
@@ -1372,8 +1301,8 @@ export function AdvisorScreen({
               </p>
             )}
 
-            {/* Phase 4.12: Compact Collapsed Paused Altcoins with Expandable Sito (Krok 0–2) */}
-            {allocationMode === 'ALL' && pausedAltcoins.length > 0 && (
+            {/* Compact Collapsed Paused Altcoins with Expandable Sito (Krok 0–2) */}
+            {pausedAltcoins.length > 0 && (
               <div data-testid="paused-altcoins-compact" className="pt-2 border-t border-white/[0.06] space-y-1.5">
                 <p className="text-[11px] font-medium text-zinc-400">
                   Pozastavené altcoiny → presmerované do CORE (BTC) ({pausedAltcoins.length})
@@ -1394,7 +1323,8 @@ export function AdvisorScreen({
                           }
                           className="w-full px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-white/[0.02] transition"
                         >
-                          <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="flex items-center gap-2 min-w-0">
+                            <TokenLogo symbol={row.asset.symbol} size="xs" />
                             <strong className="text-zinc-200">{row.asset.symbol}</strong>
                             <span className="text-[11px] text-zinc-500 truncate">
                               · Pozastavené → presmerované do BTC
@@ -1494,6 +1424,7 @@ export function AdvisorScreen({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
+                        <TokenLogo symbol={row.asset.symbol} size="xs" />
                         <span className="font-semibold text-white">{row.asset.symbol}</span>
                         <NetworkBadge network={row.asset.network} />
                         <span className="text-[10px] text-zinc-500">{row.asset.category}</span>

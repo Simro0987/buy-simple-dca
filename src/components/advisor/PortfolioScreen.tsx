@@ -2,22 +2,20 @@ import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
+  Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   HardDrive,
   Landmark,
-  Lock,
   Pencil,
   PieChart as PieChartIcon,
   PlusCircle,
   RefreshCw,
   Settings2,
-  ShieldCheck,
   Sparkles,
   TrendingUp,
   Upload,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   Area,
@@ -43,17 +41,21 @@ import type { CapitulationEngineResult } from '@/lib/capitulationEngine';
 import type { DefiSaverLeverageResult } from '@/lib/leverageEngine';
 import type { VaultEngineResult } from '@/lib/vaultEngine';
 import type { NetWorthVsInvestedPoint } from '@/hooks/useAdvisorState';
-import type { PortfolioDriftItem, UserWalletRow, WalletDriftSummary } from '@/lib/walletSync';
+import type {
+  AutoDiscoveredHolding,
+  PortfolioDriftItem,
+  UserWalletRow,
+  WalletDriftSummary,
+} from '@/lib/walletSync';
 import type { AaveLeverageModalDraft } from '@/components/advisor/AaveLeverageModal';
 import {
-  computeAssetCardAnalytics,
   computeBasketDonutData,
   computePortfolioPnlSummary,
   computeSmartVsPlainDca,
-  computeWbtcRiskAndContrarianCheck,
   filterSeriesByTimeframe,
   type ChartTimeframe,
 } from '@/lib/portfolioAnalytics';
+import { TokenLogo } from '@/components/TokenLogo';
 import { formatBtc, formatPct, formatPriceUsd, formatUsd } from '@/components/advisor/formatters';
 import { CopyPill, formatDotDecimal, NetworkBadge } from '@/components/advisor/TerminalPrimitives';
 
@@ -71,8 +73,11 @@ interface Props {
   btcPriceUsd: number;
   userWallets: UserWalletRow[];
   syncingWallets: boolean;
+  syncingMarket?: boolean;
   walletDrift: WalletDriftSummary;
-  onSyncWallets: () => Promise<unknown>;
+  discoveredWalletTokens: AutoDiscoveredHolding[];
+  onUpdateDiscoveredAvgPrice: (tokenKey: string, avgBuyPriceUsd: number) => void;
+  onSyncAllNow: () => Promise<unknown>;
   onApplyLiveDefiSaver: () => Promise<void>;
   onReconcileDriftItem: (item: PortfolioDriftItem) => Promise<void>;
   onOpenSettings: () => void;
@@ -92,14 +97,27 @@ interface Props {
 const STAKING_YIELD_SYMBOLS = new Set<AdvisorSymbol>(['wstETH', 'SOL', 'HYPE']);
 const TIMEFRAMES: ChartTimeframe[] = ['1W', '1M', '3M', '1Y', 'ALL'];
 
+const NETWORK_LABEL_SK: Record<AutoDiscoveredHolding['network'], string> = {
+  ARBITRUM: 'Arbitrum',
+  ETHEREUM: 'Ethereum',
+  SOLANA: 'Solana',
+  BTC: 'Bitcoin',
+};
+
 function formatQtyCompact(symbol: string, qty: number): string {
   const decimals = symbol === 'BTC' || symbol === 'WBTC' ? 6 : 4;
   return qty.toLocaleString('sk-SK', { maximumFractionDigits: decimals });
 }
 
+function formatCompactMcap(mcap: number | null): string | null {
+  if (!mcap || !Number.isFinite(mcap) || mcap <= 0) return null;
+  if (mcap >= 1e9) return `MCap $${(mcap / 1e9).toFixed(2)}B`;
+  if (mcap >= 1e6) return `MCap $${(mcap / 1e6).toFixed(1)}M`;
+  return `MCap $${Math.round(mcap / 1e3)}k`;
+}
+
 export function PortfolioScreen({
   market,
-  cycle,
   portfolio,
   vault,
   capitulation,
@@ -111,8 +129,11 @@ export function PortfolioScreen({
   btcPriceUsd,
   userWallets,
   syncingWallets,
+  syncingMarket = false,
   walletDrift,
-  onSyncWallets,
+  discoveredWalletTokens,
+  onUpdateDiscoveredAvgPrice,
+  onSyncAllNow,
   onApplyLiveDefiSaver,
   onReconcileDriftItem,
   onOpenSettings,
@@ -125,11 +146,12 @@ export function PortfolioScreen({
 }: Props) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [timeframe, setTimeframe] = useState<ChartTimeframe>('ALL');
-  const [openBreakdown, setOpenBreakdown] = useState<Record<string, boolean>>({});
-  const [openFiveFactor, setOpenFiveFactor] = useState<Record<string, boolean>>({});
+  const [editingTokenKey, setEditingTokenKey] = useState<string | null>(null);
+  const [editingPriceInput, setEditingPriceInput] = useState('');
 
   const { benchmark, custody, rotationTriggers, dcaHoldings } = portfolio;
   const stress = capitulation.aaveStressTest;
+  const isAnySyncing = syncingWallets || syncingMarket;
 
   const runBusy = async (key: string, fn: () => Promise<void>) => {
     setBusyKey(key);
@@ -140,9 +162,27 @@ export function PortfolioScreen({
     }
   };
 
+  const discoveredTotals = useMemo(() => {
+    const totalUsd = discoveredWalletTokens.reduce((s, t) => s + Math.max(0, t.valueUsd), 0);
+    const totalCostUsd = discoveredWalletTokens.reduce(
+      (s, t) => s + Math.max(0, t.quantity * t.avgBuyPriceUsd),
+      0,
+    );
+    return { totalUsd, totalCostUsd, count: discoveredWalletTokens.length };
+  }, [discoveredWalletTokens]);
+
   const pnl = useMemo(
-    () => computePortfolioPnlSummary({ portfolio, vault, transactions, market }),
-    [portfolio, vault, transactions, market],
+    () =>
+      computePortfolioPnlSummary({
+        portfolio,
+        vault,
+        transactions,
+        market,
+        discoveredWalletTotalUsd: discoveredTotals.totalUsd,
+        discoveredWalletCostUsd: discoveredTotals.totalCostUsd,
+        discoveredCount: discoveredTotals.count,
+      }),
+    [portfolio, vault, transactions, market, discoveredTotals],
   );
 
   const basketDonut = useMemo(
@@ -154,11 +194,6 @@ export function PortfolioScreen({
   const filteredNetWorthSeries = useMemo(
     () => filterSeriesByTimeframe(netWorthVsInvestedSeries, timeframe),
     [netWorthVsInvestedSeries, timeframe],
-  );
-
-  const wbtcRisk = useMemo(
-    () => computeWbtcRiskAndContrarianCheck({ market, cycle, leverage }),
-    [market, cycle, leverage],
   );
 
   const smartVsPlain = useMemo(
@@ -177,23 +212,23 @@ export function PortfolioScreen({
 
   // Compact DeFi Saver & Páka (Arbitrum One) live telemetry derived strictly from synced wallet / leverage engine
   const defiWbtcCollateral =
-    liveDefiSaver && liveDefiSaver.aave_wbtc_collateral > 0
-      ? liveDefiSaver.aave_wbtc_collateral
+    liveDefiSaver && liveDefiSaver.collateralWbtc > 0
+      ? liveDefiSaver.collateralWbtc
       : leverage.equity.defiCollateralWbtc;
   const defiWbtcUsd = defiWbtcCollateral * btcPriceUsd;
   const defiDebtUsdc =
-    liveDefiSaver && (liveDefiSaver.aave_usdc_debt > 0 || liveDefiSaver.aave_wbtc_collateral > 0)
-      ? liveDefiSaver.aave_usdc_debt
+    liveDefiSaver && (liveDefiSaver.debtUsdc > 0 || liveDefiSaver.collateralWbtc > 0)
+      ? liveDefiSaver.debtUsdc
       : leverage.equity.defiDebtUsdc;
   const defiLtvPct =
-    liveDefiSaver && liveDefiSaver.aave_ltv_pct > 0
-      ? liveDefiSaver.aave_ltv_pct
+    liveDefiSaver && liveDefiSaver.currentLtvPct > 0
+      ? liveDefiSaver.currentLtvPct
       : leverage.currentLtvPct;
   const defiRatioPct =
     defiLtvPct > 0 ? (100 / defiLtvPct) * 100 : leverage.currentRatioPct;
   const defiHealthFactor =
-    liveDefiSaver && liveDefiSaver.aave_health_factor !== null
-      ? liveDefiSaver.aave_health_factor
+    liveDefiSaver && liveDefiSaver.healthFactor !== null
+      ? liveDefiSaver.healthFactor
       : leverage.currentHealthFactor;
   const defiBorrowApy = leverage.aaveUsdcBorrowApy;
   const defiHighApy = defiBorrowApy !== null && defiBorrowApy > 10;
@@ -220,6 +255,15 @@ export function PortfolioScreen({
         ? 'bg-amber-400'
         : 'bg-emerald-500';
 
+  const saveEditingAvgPrice = (tokenKey: string) => {
+    const parsed = Number(editingPriceInput.replace(',', '.'));
+    if (Number.isFinite(parsed) && parsed > 0) {
+      onUpdateDiscoveredAvgPrice(tokenKey, parsed);
+    }
+    setEditingTokenKey(null);
+    setEditingPriceInput('');
+  };
+
   return (
     <div className="space-y-4">
       {/* ON-CHAIN VS. LEDGER DRIFT RECONCILIATION BANNER */}
@@ -237,12 +281,12 @@ export function PortfolioScreen({
             </div>
             <button
               type="button"
-              disabled={syncingWallets}
-              onClick={() => void onSyncWallets()}
+              disabled={isAnySyncing}
+              onClick={() => void onSyncAllNow()}
               className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] hover:bg-sky-500/15 border border-white/10 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition disabled:opacity-50"
             >
-              <RefreshCw className={`w-3 h-3 ${syncingWallets ? 'animate-spin' : ''}`} />
-              {syncingWallets ? 'Synchronizujem…' : 'Znovu zosynchronizovať'}
+              <RefreshCw className={`w-3 h-3 ${isAnySyncing ? 'animate-spin' : ''}`} />
+              {isAnySyncing ? 'Synchronizujem…' : 'Znovu zosynchronizovať'}
             </button>
           </div>
 
@@ -255,25 +299,28 @@ export function PortfolioScreen({
                   key={item.symbol}
                   className="obsidian-tile p-3 flex items-center justify-between gap-3 flex-wrap"
                 >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-semibold text-white">{item.symbol}</span>
-                      <span
-                        className={`text-[10px] font-medium data-value px-1.5 py-0.5 rounded-full border ${
-                          diffPositive
-                            ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
-                            : 'bg-amber-500/12 border-amber-500/30 text-amber-300'
-                        }`}
-                      >
-                        {diffPositive ? '+' : ''}
-                        {formatQtyCompact(item.symbol, item.diffQty)} ({formatUsd(item.diffUsd, 0)})
-                      </span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <TokenLogo symbol={item.symbol} size="sm" />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-white">{item.symbol}</span>
+                        <span
+                          className={`text-[10px] font-medium data-value px-1.5 py-0.5 rounded-full border ${
+                            diffPositive
+                              ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
+                              : 'bg-amber-500/12 border-amber-500/30 text-amber-300'
+                          }`}
+                        >
+                          {diffPositive ? '+' : ''}
+                          {formatQtyCompact(item.symbol, item.diffQty)} ({formatUsd(item.diffUsd, 0)})
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-400 data-value">
+                        On-chain: <strong className="text-zinc-100">{formatQtyCompact(item.symbol, item.onChainQty)}</strong>
+                        {' · '}
+                        Denník: <strong className="text-zinc-300">{formatQtyCompact(item.symbol, item.ledgerQty)}</strong>
+                      </p>
                     </div>
-                    <p className="text-[11px] text-zinc-400 data-value">
-                      On-chain: <strong className="text-zinc-100">{formatQtyCompact(item.symbol, item.onChainQty)}</strong>
-                      {' · '}
-                      Denník: <strong className="text-zinc-300">{formatQtyCompact(item.symbol, item.ledgerQty)}</strong>
-                    </p>
                   </div>
 
                   <button
@@ -306,7 +353,7 @@ export function PortfolioScreen({
 
           <div className="relative flex items-center justify-between gap-2 flex-wrap">
             <div>
-              <p className="obsidian-kicker">Portfólio PnL · Arbitrum One &amp; Solana</p>
+              <p className="obsidian-kicker">Portfólio PnL · Multi-Chain Auto-Sync</p>
               <p className="text-xs text-zinc-400 mt-0.5 data-value">
                 {formatBtc(benchmark.totalDcaBtc, 6)} čisté DCA · Alfa vs 100 % BTC:{' '}
                 <strong className={alphaPositive ? 'text-emerald-400' : 'text-rose-400'}>
@@ -392,17 +439,19 @@ export function PortfolioScreen({
             </button>
             <button
               type="button"
-              disabled={syncingWallets || userWallets.length === 0}
-              onClick={() => void onSyncWallets()}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white/[0.04] hover:bg-indigo-500/15 border border-white/[0.08] text-indigo-300 text-xs font-medium transition disabled:opacity-45"
+              data-testid="portfolio-sync-btn"
+              disabled={isAnySyncing}
+              onClick={() => void onSyncAllNow()}
+              title="Automatický sync prebieha pri načítaní a každých 10 minút. Kliknutím vynútiš okamžitý refresh."
+              className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white/[0.04] hover:bg-indigo-500/15 border border-white/[0.08] text-indigo-300 text-xs font-medium transition disabled:opacity-60"
             >
-              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncingWallets ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isAnySyncing ? 'animate-spin' : ''}`} />
               <span className="truncate">
-                {syncingWallets
-                  ? 'Sync…'
+                {isAnySyncing
+                  ? 'Auto-sync…'
                   : userWallets.length > 0
                     ? `Sync (${userWallets.length})`
-                    : 'Peňaženky (0)'}
+                    : 'Sync'}
               </span>
             </button>
             <button
@@ -411,7 +460,7 @@ export function PortfolioScreen({
               className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-200 text-xs font-medium transition"
             >
               <Settings2 className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
-              <span className="truncate">Nastavenia &amp; Vault</span>
+              <span className="truncate">Nastavenia</span>
             </button>
           </div>
         </section>
@@ -488,246 +537,196 @@ export function PortfolioScreen({
         </section>
       </div>
 
-      {/* BENTO ROW 2: CHARTS WITH TIMEFRAME SELECTOR + SMART VS PLAIN DCA + WBTC RISK CHECK */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* LEFT (8 COLS): NET WORTH / 100% BTC CHARTS + TIMEFRAME PILLS + SMART VS PLAIN DCA */}
-        <section className="lg:col-span-8 obsidian-card p-4 sm:p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <h2 className="text-sm font-medium text-zinc-100">Vývoj portfólia &amp; Benchmarky</h2>
-            <div
-              data-testid="chart-timeframe-selector"
-              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111620] border border-white/[0.06]"
-            >
-              {TIMEFRAMES.map((tf) => (
-                <button
-                  key={tf}
-                  type="button"
-                  onClick={() => setTimeframe(tf)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold data-value transition ${
-                    timeframe === tf
-                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                      : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
-                  }`}
-                >
-                  {tf}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-            {/* CHART 1: Celková hodnota vs. Vložený kapitál */}
-            <div
-              data-testid="net-worth-vs-invested-chart"
-              className="obsidian-tile p-3.5 space-y-2.5"
-            >
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <p className="text-xs font-medium text-zinc-100">
-                  Celková hodnota vs. Vložený kapitál
-                </p>
-                <div className="flex items-center gap-2.5 text-[10px] text-zinc-400">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                    Hodnota
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-0.5 bg-indigo-400" />
-                    Vložené
-                  </span>
-                </div>
-              </div>
-              {filteredNetWorthSeries.length < 2 ? (
-                <p className="text-xs text-zinc-500 py-8 text-center">
-                  Graf hodnoty vs. vloženého kapitálu sa vykreslí po aspoň 2 zapísaných DCA nákupoch.
-                </p>
-              ) : (
-                <div className="h-44 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <ComposedChart
-                      data={filteredNetWorthSeries}
-                      margin={{ top: 8, right: 6, left: -10, bottom: 0 }}
-                    >
-                      <defs>
-                        <linearGradient id="bentoNetWorthWash" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#10B981" stopOpacity={0.14} />
-                          <stop offset="100%" stopColor="#10B981" stopOpacity={0.0} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid stroke="rgba(255,255,255,0.045)" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fill: '#71717A', fontSize: 10 }} axisLine={false} tickLine={false} />
-                      <YAxis
-                        tick={{ fill: '#71717A', fontSize: 10 }}
-                        axisLine={false}
-                        tickLine={false}
-                        tickFormatter={(v) => `$${Math.round(Number(v) / 1000)}k`}
-                      />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: '#080C17',
-                          border: '1px solid rgba(255,255,255,0.1)',
-                          borderRadius: '12px',
-                          fontSize: '11px',
-                          color: '#F4F4F5',
-                        }}
-                        formatter={(val: number, name: string) => [
-                          formatUsd(Number(val), 2),
-                          name === 'netWorthUsd' ? 'Celková hodnota' : 'Vložený kapitál',
-                        ]}
-                      />
-                      <Line type="monotone" dataKey="investedUsd" stroke="#818CF8" strokeWidth={2} strokeDasharray="4 4" dot={false} />
-                      <Area type="monotone" dataKey="netWorthUsd" stroke="#10B981" strokeWidth={2} fill="url(#bentoNetWorthWash)" dot={false} />
-                    </ComposedChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </div>
-
-            {/* CHART 2: 100 % BTC Benchmark Alpha */}
-            <div className="obsidian-tile p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <p className="text-xs font-medium text-zinc-100">100 % BTC Benchmark (Alfa)</p>
-                <span className="text-[10px] data-value text-zinc-400">
-                  Tieň: {benchmark.hasBenchmarkData ? formatBtc(benchmark.benchmarkBtc, 6) : '0 BTC'}
-                </span>
-              </div>
-              {benchmarkSeries.length < 2 ? (
-                <p className="text-xs text-zinc-500 py-8 text-center">
-                  Graf Alfy v BTC sa vykreslí automaticky po zapísaní aspoň 2 reálnych DCA nákupov.
-                </p>
-              ) : (
-                <div className="h-44 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <ComposedChart
-                      data={benchmarkSeries}
-                      margin={{ top: 8, right: 6, left: -14, bottom: 0 }}
-                    >
-                      <defs>
-                        <linearGradient id="obsidianAlphaFill" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#10B981" stopOpacity={0.14} />
-                          <stop offset="100%" stopColor="#10B981" stopOpacity={0.0} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid stroke="rgba(255,255,255,0.045)" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fill: '#71717A', fontSize: 10 }} axisLine={false} tickLine={false} />
-                      <YAxis
-                        tick={{ fill: '#71717A', fontSize: 10 }}
-                        axisLine={false}
-                        tickLine={false}
-                        tickFormatter={(v) => Number(v).toFixed(3)}
-                      />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: '#080C17',
-                          border: '1px solid rgba(255,255,255,0.1)',
-                          borderRadius: '12px',
-                          fontSize: '11px',
-                          color: '#F4F4F5',
-                        }}
-                        formatter={(val: number, name: string) => [
-                          `${Number(val).toFixed(6)} BTC`,
-                          name === 'systemBtc' ? 'Tvoj systém (čisté BTC)' : '100 % BTC DCA',
-                        ]}
-                      />
-                      <Area type="monotone" dataKey="systemBtc" stroke="#10B981" strokeWidth={2} fill="url(#obsidianAlphaFill)" dot={false} />
-                      <Line type="monotone" dataKey="benchmarkBtc" stroke="#F59E0B" strokeWidth={2} strokeDasharray="4 4" dot={false} />
-                    </ComposedChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* SMART DCA VS PLAIN DCA COMPARISON STRIP */}
+      {/* BENTO ROW 2: VÝVOJ PORTFÓLIA & BENCHMARKY (FULL WIDTH) */}
+      <section className="obsidian-card p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h2 className="text-sm font-medium text-zinc-100">Vývoj portfólia &amp; Benchmarky</h2>
           <div
-            data-testid="smart-vs-plain-dca-card"
-            className="obsidian-tile p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            data-testid="chart-timeframe-selector"
+            className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111620] border border-white/[0.06]"
           >
-            <div className="space-y-0.5">
-              <p className="text-xs font-semibold text-white flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                Smart DCA vs. Plain DCA
+            {TIMEFRAMES.map((tf) => (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => setTimeframe(tf)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold data-value transition ${
+                  timeframe === tf
+                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                }`}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          {/* CHART 1: Celková hodnota vs. Vložený kapitál */}
+          <div
+            data-testid="net-worth-vs-invested-chart"
+            className="obsidian-tile p-3.5 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-xs font-medium text-zinc-100">
+                Celková hodnota vs. Vložený kapitál
               </p>
-              <p className="text-[11px] text-zinc-400">
-                {smartVsPlain.hasData
-                  ? `Porovnanie po ${smartVsPlain.weeklyRecordsCount} nákupných dňoch (vložené ${formatUsd(smartVsPlain.totalInvestedUsd, 0)}).`
-                  : 'Aktivuje sa automaticky po zapísaní aspoň 1 týždenného DCA nákupu.'}
-              </p>
-            </div>
-            {smartVsPlain.hasData && (
-              <div className="flex items-center gap-3 text-xs data-value shrink-0 flex-wrap">
-                <div>
-                  <span className="text-[10px] text-zinc-400 block">Smart DCA</span>
-                  <strong className="text-white">{formatUsd(smartVsPlain.smartDcaValueUsd, 0)}</strong>
-                </div>
-                <div>
-                  <span className="text-[10px] text-zinc-400 block">Plain DCA</span>
-                  <strong className="text-zinc-300">{formatUsd(smartVsPlain.plainDcaValueUsd, 0)}</strong>
-                </div>
-                <span
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
-                    smartVsPlain.smartAdvantageUsd >= 0
-                      ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
-                      : 'bg-rose-500/12 text-rose-300 border-rose-500/30'
-                  }`}
-                >
-                  {smartVsPlain.smartAdvantageUsd >= 0 ? '+' : ''}
-                  {formatUsd(smartVsPlain.smartAdvantageUsd, 0)} (
-                  {formatPct(smartVsPlain.smartAdvantagePct, 1, true)})
+              <div className="flex items-center gap-2.5 text-[10px] text-zinc-400">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  Hodnota
                 </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-0.5 bg-indigo-400" />
+                  Vložené
+                </span>
+              </div>
+            </div>
+            {filteredNetWorthSeries.length < 2 ? (
+              <p className="text-xs text-zinc-500 py-8 text-center">
+                Graf hodnoty vs. vloženého kapitálu sa vykreslí po aspoň 2 zapísaných DCA nákupoch.
+              </p>
+            ) : (
+              <div className="h-44 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart
+                    data={filteredNetWorthSeries}
+                    margin={{ top: 8, right: 6, left: -10, bottom: 0 }}
+                  >
+                    <defs>
+                      <linearGradient id="bentoNetWorthWash" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#10B981" stopOpacity={0.14} />
+                        <stop offset="100%" stopColor="#10B981" stopOpacity={0.0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid stroke="rgba(255,255,255,0.045)" vertical={false} />
+                    <XAxis dataKey="label" tick={{ fill: '#71717A', fontSize: 10 }} axisLine={false} tickLine={false} />
+                    <YAxis
+                      tick={{ fill: '#71717A', fontSize: 10 }}
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(v) => `$${Math.round(Number(v) / 1000)}k`}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#080C17',
+                        border: '1px solid rgba(255,255,255,0.1)',
+                        borderRadius: '12px',
+                        fontSize: '11px',
+                        color: '#F4F4F5',
+                      }}
+                      formatter={(val: number, name: string) => [
+                        formatUsd(Number(val), 2),
+                        name === 'netWorthUsd' ? 'Celková hodnota' : 'Vložený kapitál',
+                      ]}
+                    />
+                    <Line type="monotone" dataKey="investedUsd" stroke="#818CF8" strokeWidth={2} strokeDasharray="4 4" dot={false} />
+                    <Area type="monotone" dataKey="netWorthUsd" stroke="#10B981" strokeWidth={2} fill="url(#bentoNetWorthWash)" dot={false} />
+                  </ComposedChart>
+                </ResponsiveContainer>
               </div>
             )}
           </div>
-        </section>
 
-        {/* RIGHT (4 COLS): WBTC RISK CHECK & CONTRARIAN CHECK */}
-        <section
-          data-testid="wbtc-risk-check-card"
-          className="lg:col-span-4 obsidian-card p-4 sm:p-5 space-y-3"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-medium text-zinc-100 flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-              WBTC Risk &amp; Contrarian Check
-            </h2>
-            <span
-              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                wbtcRisk.pegWarning
-                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                  : 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
-              }`}
-            >
-              {wbtcRisk.pegWarning ? 'PEG POZOR' : 'PEG OK'}
-            </span>
+          {/* CHART 2: 100 % BTC Benchmark Alpha */}
+          <div className="obsidian-tile p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-xs font-medium text-zinc-100">100 % BTC Benchmark (Alfa)</p>
+              <span className="text-[10px] data-value text-zinc-400">
+                Tieň: {benchmark.hasBenchmarkData ? formatBtc(benchmark.benchmarkBtc, 6) : '0 BTC'}
+              </span>
+            </div>
+            {benchmarkSeries.length < 2 ? (
+              <p className="text-xs text-zinc-500 py-8 text-center">
+                Graf Alfy v BTC sa vykreslí automaticky po zapísaní aspoň 2 reálnych DCA nákupov.
+              </p>
+            ) : (
+              <div className="h-44 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart
+                    data={benchmarkSeries}
+                    margin={{ top: 8, right: 6, left: -14, bottom: 0 }}
+                  >
+                    <defs>
+                      <linearGradient id="obsidianAlphaFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#10B981" stopOpacity={0.14} />
+                        <stop offset="100%" stopColor="#10B981" stopOpacity={0.0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid stroke="rgba(255,255,255,0.045)" vertical={false} />
+                    <XAxis dataKey="label" tick={{ fill: '#71717A', fontSize: 10 }} axisLine={false} tickLine={false} />
+                    <YAxis
+                      tick={{ fill: '#71717A', fontSize: 10 }}
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(v) => Number(v).toFixed(3)}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#080C17',
+                        border: '1px solid rgba(255,255,255,0.1)',
+                        borderRadius: '12px',
+                        fontSize: '11px',
+                        color: '#F4F4F5',
+                      }}
+                      formatter={(val: number, name: string) => [
+                        `${Number(val).toFixed(6)} BTC`,
+                        name === 'systemBtc' ? 'Tvoj systém (čisté BTC)' : '100 % BTC DCA',
+                      ]}
+                    />
+                    <Area type="monotone" dataKey="systemBtc" stroke="#10B981" strokeWidth={2} fill="url(#obsidianAlphaFill)" dot={false} />
+                    <Line type="monotone" dataKey="benchmarkBtc" stroke="#F59E0B" strokeWidth={2} strokeDasharray="4 4" dot={false} />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </div>
+        </div>
 
-          <div className="space-y-2 text-xs">
-            <div className="obsidian-tile p-3 space-y-0.5">
-              <p className="obsidian-kicker">WBTC / BTC Peg 1:1</p>
-              <p
-                className={`font-semibold data-value ${
-                  wbtcRisk.pegWarning ? 'text-amber-300' : 'text-emerald-300'
+        {/* SMART DCA VS PLAIN DCA COMPARISON STRIP */}
+        <div
+          data-testid="smart-vs-plain-dca-card"
+          className="obsidian-tile p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="space-y-0.5">
+            <p className="text-xs font-semibold text-white flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              Smart DCA vs. Plain DCA
+            </p>
+            <p className="text-[11px] text-zinc-400">
+              {smartVsPlain.hasData
+                ? `Porovnanie po ${smartVsPlain.weeklyRecordsCount} nákupných dňoch (vložené ${formatUsd(smartVsPlain.totalInvestedUsd, 0)}).`
+                : 'Aktivuje sa automaticky po zapísaní aspoň 1 týždenného DCA nákupu.'}
+            </p>
+          </div>
+          {smartVsPlain.hasData && (
+            <div className="flex items-center gap-3 text-xs data-value shrink-0 flex-wrap">
+              <div>
+                <span className="text-[10px] text-zinc-400 block">Smart DCA</span>
+                <strong className="text-white">{formatUsd(smartVsPlain.smartDcaValueUsd, 0)}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-zinc-400 block">Plain DCA</span>
+                <strong className="text-zinc-300">{formatUsd(smartVsPlain.plainDcaValueUsd, 0)}</strong>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                  smartVsPlain.smartAdvantageUsd >= 0
+                    ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
+                    : 'bg-rose-500/12 text-rose-300 border-rose-500/30'
                 }`}
               >
-                {wbtcRisk.pegLabelSk}
-              </p>
+                {smartVsPlain.smartAdvantageUsd >= 0 ? '+' : ''}
+                {formatUsd(smartVsPlain.smartAdvantageUsd, 0)} (
+                {formatPct(smartVsPlain.smartAdvantagePct, 1, true)})
+              </span>
             </div>
-            <div className="obsidian-tile p-3 space-y-0.5">
-              <p className="obsidian-kicker">Arbitrum Canonical Bridge</p>
-              <p className="text-zinc-200">{wbtcRisk.bridgeStatusSk}</p>
-            </div>
-            <div className="obsidian-tile p-3 space-y-0.5">
-              <p className="obsidian-kicker">ATR Volatilita</p>
-              <p className="text-zinc-200">{wbtcRisk.atrStatusSk}</p>
-            </div>
-          </div>
+          )}
+        </div>
+      </section>
 
-          <div className="rounded-xl bg-amber-500/[0.08] border border-amber-500/25 p-3 text-[11px] text-amber-100/90 leading-relaxed">
-            {wbtcRisk.contrarianPromptSk}
-          </div>
-        </section>
-      </div>
-
-      {/* BENTO ROW 3: COMPACT DEFI SAVER & PÁKA (ARBITRUM ONE) */}
+      {/* BENTO ROW 3: SIMPLE COMPACT DEFI SAVER & PÁKA (ARBITRUM ONE) */}
       <section
         data-testid="defi-saver-simple-card"
         className="obsidian-card p-4 sm:p-5 space-y-4"
@@ -758,13 +757,16 @@ export function PortfolioScreen({
           </div>
         </div>
 
-        {/* 1. Compact 2x2 Telemetry Grid */}
+        {/* Compact 2x2 Telemetry Grid */}
         <div
           data-testid="defi-saver-telemetry-grid"
           className="grid grid-cols-2 gap-2.5"
         >
           <div className="obsidian-tile p-3 space-y-0.5 min-w-0">
-            <p className="obsidian-kicker text-amber-400/90">Kolaterál (WBTC)</p>
+            <div className="flex items-center gap-1.5">
+              <TokenLogo symbol="WBTC" size="xs" />
+              <p className="obsidian-kicker text-amber-400/90 truncate">Kolaterál (WBTC)</p>
+            </div>
             <p className="text-sm sm:text-base font-bold text-white data-value truncate">
               {formatDotDecimal(defiWbtcCollateral, 6)} WBTC
             </p>
@@ -774,7 +776,10 @@ export function PortfolioScreen({
           </div>
 
           <div className="obsidian-tile p-3 space-y-0.5 min-w-0">
-            <p className="obsidian-kicker text-rose-400/90">Dlh (USDC)</p>
+            <div className="flex items-center gap-1.5">
+              <TokenLogo symbol="USDC" size="xs" />
+              <p className="obsidian-kicker text-rose-400/90 truncate">Dlh (USDC)</p>
+            </div>
             <p className="text-sm sm:text-base font-bold text-white data-value truncate">
               {formatUsd(defiDebtUsdc, 2)}
             </p>
@@ -788,7 +793,7 @@ export function PortfolioScreen({
             className="obsidian-tile p-3 space-y-1.5 min-w-0"
           >
             <div className="flex items-center justify-between gap-1">
-              <p className="obsidian-kicker truncate">Aktuálne LTV / Ratio</p>
+              <p className="obsidian-kicker truncate">LTV %</p>
               <span className="text-[10px] font-semibold text-zinc-300 data-value shrink-0">
                 HF {defiHealthFactor !== null ? defiHealthFactor.toFixed(2) : '∞'}
               </span>
@@ -798,7 +803,7 @@ export function PortfolioScreen({
                 {defiLtvPct.toFixed(1)} %
               </span>
               <span className="text-[10px] text-zinc-400 data-value">
-                {defiRatioPct !== null ? `${defiRatioPct.toFixed(0)} %` : '∞'}
+                Ratio {defiRatioPct !== null ? `${defiRatioPct.toFixed(0)} %` : '∞'}
               </span>
             </div>
             <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden border border-white/[0.06]">
@@ -835,7 +840,7 @@ export function PortfolioScreen({
           </div>
         </div>
 
-        {/* 2. Simple Action Row (1-Click Dot-Decimal Copy + Apply Live DeFi Saver Data) */}
+        {/* 1-Click Dot-Decimal Copy Buttons */}
         <div
           data-testid="defi-saver-actions"
           className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
@@ -858,7 +863,7 @@ export function PortfolioScreen({
           <div className="rounded-xl bg-[#111620] border border-white/[0.07] p-3 flex items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="text-[10px] uppercase tracking-wider text-zinc-400">
-                {isRepayRecommended ? 'Repay USDC' : 'Borrow / Boost USDC'}
+                {isRepayRecommended ? 'Repay USDC' : 'Borrow / Repay USDC'}
               </p>
               <p className="text-sm font-semibold text-white data-value truncate">
                 {formatDotDecimal(actionUsdcCopyVal, 2)} USDC
@@ -868,7 +873,7 @@ export function PortfolioScreen({
               size="sm"
               label="Kopírovať"
               valueToCopy={formatDotDecimal(actionUsdcCopyVal, 2)}
-              ariaLabel={isRepayRecommended ? 'Kopírovať Repay USDC' : 'Kopírovať Borrow / Boost USDC'}
+              ariaLabel="Kopírovať Borrow / Repay USDC"
             />
           </div>
         </div>
@@ -879,7 +884,7 @@ export function PortfolioScreen({
             className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl bg-sky-500/[0.07] border border-sky-500/25 px-3 py-2.5"
           >
             <p className="text-[11px] text-sky-200/90">
-              Synchronizovaná read-only peňaženka <strong>DEFI_SAVER_ARBITRUM</strong> ({formatDotDecimal(liveDefiSaver.aave_wbtc_collateral, 6)} WBTC · {formatUsd(liveDefiSaver.aave_usdc_debt, 2)} dlh).
+              Synchronizovaná read-only peňaženka <strong>DEFI_SAVER_ARBITRUM</strong> ({formatDotDecimal(liveDefiSaver.collateralWbtc, 6)} WBTC · {formatUsd(liveDefiSaver.debtUsdc, 2)} dlh).
             </p>
             <button
               type="button"
@@ -892,13 +897,12 @@ export function PortfolioScreen({
           </div>
         )}
 
-        {/* 3. Clean Single-Line Footer Note */}
         <p className="text-[11px] text-zinc-400 pt-1 border-t border-white/[0.06]">
           On-chain automatizácia DeFi Saver (Auto-Repay 175 % → 210 % · Auto-Boost 400 % → 350 %).
         </p>
       </section>
 
-      {/* BENTO ROW 4: CORE BTC 67/33 CUSTODY & STRESS-TEST TABLE */}
+      {/* BENTO ROW 4: CORE BTC 67/33 CUSTODY & STRESS-TEST */}
       <section className="obsidian-card p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
@@ -1038,11 +1042,14 @@ export function PortfolioScreen({
                 className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3.5 space-y-2.5"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-semibold text-white">
-                      {tr.asset.symbol} · {tr.badgeSk}
-                    </p>
-                    <p className="text-[11px] text-amber-100/85 mt-0.5">{tr.reasonSk}</p>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <TokenLogo symbol={tr.asset.symbol} size="sm" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white">
+                        {tr.asset.symbol} · {tr.badgeSk}
+                      </p>
+                      <p className="text-[11px] text-amber-100/85 mt-0.5">{tr.reasonSk}</p>
+                    </div>
                   </div>
                   {tr.rotateUsd > 0 && (
                     <span className="text-xs font-semibold text-amber-300 data-value shrink-0">
@@ -1077,270 +1084,225 @@ export function PortfolioScreen({
         </section>
       )}
 
-      {/* ENHANCED ASSET CARDS (WACB, TP1-TP3, OVERHEAT, COLLAPSIBLE STATE BREAKDOWN & 5-FACTOR SCORE) */}
-      <section data-testid="enhanced-asset-cards" className="obsidian-card p-4 sm:p-5 space-y-3.5">
+      {/* CLEAN HOLDINGS LIST WITH REAL OFFICIAL TOKEN LOGOS */}
+      <section data-testid="portfolio-holdings-list" className="obsidian-card p-4 sm:p-5 space-y-3.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2 className="text-sm font-medium text-zinc-200 flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-emerald-400" />
-            Aktívne DCA aktíva ({dcaHoldings.length})
+            Aktívne DCA pozície ({dcaHoldings.length})
           </h2>
-          <span className="text-[11px] text-zinc-500">WACB · TP1–TP3 · Rozklad stavov · 5F skóre</span>
+          <span className="text-[11px] text-zinc-500">Živé ceny · Priemerná nákupná cena · PnL</span>
         </div>
 
-        <div className="space-y-3">
+        <div className="space-y-2">
           {dcaHoldings.map((row) => {
             const sym = row.asset.symbol;
-            const analytics = computeAssetCardAnalytics({
-              row,
-              transactions,
-              market,
-              custody,
-              leverage,
-              noSellLock: cycle.noSellLock,
-            });
-            const breakdownVisible = Boolean(openBreakdown[sym]);
-            const fiveFactorVisible = Boolean(openFiveFactor[sym]);
-            const overheatColor =
-              analytics.overheatScore >= 70
-                ? 'bg-rose-400'
-                : analytics.overheatScore >= 45
-                  ? 'bg-amber-400'
-                  : 'bg-emerald-400';
-
             return (
               <article
                 key={sym}
                 data-testid={`asset-card-${sym}`}
-                className="rounded-2xl bg-[#111620] border border-white/[0.06] p-3.5 sm:p-4 space-y-3"
+                className="rounded-xl bg-[#111620] border border-white/[0.06] p-3 flex items-center justify-between gap-3"
               >
-                {/* Row 1: Symbol + Network + Live Price + Value / Weight */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-[#080C17] border border-white/[0.08] flex items-center justify-center shrink-0 text-[11px] font-semibold text-zinc-200 data-value">
-                      {sym.slice(0, 4)}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <TokenLogo symbol={sym} size="md" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-sm font-semibold text-white">{sym}</span>
+                      <NetworkBadge network={row.asset.network} />
+                      <span className="text-[10px] text-zinc-500">{row.asset.category}</span>
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-sm font-semibold text-white">{sym}</span>
-                        <NetworkBadge network={row.asset.network} />
-                        <span className="text-[10px] text-zinc-500">{row.asset.category}</span>
-                      </div>
-                      <p className="text-[11px] text-zinc-400 data-value mt-0.5">
-                        {formatQtyCompact(sym, row.quantity)} ks · {formatPriceUsd(row.priceUsd)}
-                      </p>
-                    </div>
+                    <p className="text-[11px] text-zinc-400 data-value mt-0.5 truncate">
+                      {formatQtyCompact(sym, row.quantity)} ks · {formatPriceUsd(row.priceUsd)}
+                      {row.avgCostUsd ? ` · Priem. ${formatPriceUsd(row.avgCostUsd)}` : ''}
+                    </p>
                   </div>
+                </div>
 
-                  <div className="text-right shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="text-right">
                     <p className="text-sm font-semibold text-white data-value">
                       {formatUsd(row.valueUsd, 2)}
                     </p>
                     <p className="text-[11px] text-zinc-400 data-value mt-0.5">
-                      Váha {row.shareOfDcaPct.toFixed(1)} %
-                      {analytics.tpLadder.currentGainPct !== null && (
+                      {row.shareOfDcaPct.toFixed(1)} %
+                      {row.pnlUsdPct !== null && (
                         <span
                           className={
-                            analytics.tpLadder.currentGainPct >= 0
-                              ? ' text-emerald-400'
-                              : ' text-rose-400'
+                            row.pnlUsdPct >= 0 ? ' text-emerald-400' : ' text-rose-400'
                           }
                         >
-                          {' '}· {formatPct(analytics.tpLadder.currentGainPct, 1, true)}
+                          {' '}· {formatPct(row.pnlUsdPct, 1, true)}
                         </span>
                       )}
                     </p>
                   </div>
-                </div>
 
-                {/* Row 2: Overheat (0-100) Mini-Bar + WACB */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                  <div className="rounded-xl bg-[#0B0F17] border border-white/[0.05] px-3 py-2 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-zinc-400">Overheat (0–100)</span>
-                      <span className="font-semibold text-white data-value">
-                        {analytics.overheatScore} / 100
-                      </span>
-                    </div>
-                    <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${overheatColor}`}
-                        style={{ width: `${analytics.overheatScore}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl bg-[#0B0F17] border border-white/[0.05] px-3 py-2 flex items-center justify-between gap-2">
-                    <span className="text-zinc-400">WACB (Priem. nákup)</span>
-                    <span className="font-semibold text-white data-value">
-                      {analytics.tpLadder.wacbUsd ? formatPriceUsd(analytics.tpLadder.wacbUsd) : '—'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Row 3: Automatic Take-Profit Ladder (TP1 +15%, TP2 +30%, TP3 +50%) + Lock & Rotation Pills */}
-                <div className="rounded-xl bg-[#0B0F17] border border-white/[0.05] p-3 space-y-2">
-                  <div className="grid grid-cols-3 gap-1.5 text-center text-[11px] data-value">
-                    <div className="rounded-lg bg-[#111620] border border-white/[0.05] px-2 py-1.5">
-                      <span className="text-[10px] text-zinc-400 block">TP1 (+15 %)</span>
-                      <strong className="text-emerald-300">
-                        {analytics.tpLadder.tp1Usd ? formatPriceUsd(analytics.tpLadder.tp1Usd) : '—'}
-                      </strong>
-                    </div>
-                    <div className="rounded-lg bg-[#111620] border border-white/[0.05] px-2 py-1.5">
-                      <span className="text-[10px] text-zinc-400 block">TP2 (+30 %)</span>
-                      <strong className="text-sky-300">
-                        {analytics.tpLadder.tp2Usd ? formatPriceUsd(analytics.tpLadder.tp2Usd) : '—'}
-                      </strong>
-                    </div>
-                    <div className="rounded-lg bg-[#111620] border border-white/[0.05] px-2 py-1.5">
-                      <span className="text-[10px] text-zinc-400 block">TP3 (+50 %)</span>
-                      <strong className="text-amber-300">
-                        {analytics.tpLadder.tp3Usd ? formatPriceUsd(analytics.tpLadder.tp3Usd) : '—'}
-                      </strong>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-1.5 flex-wrap text-[10px]">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium ${
-                        analytics.tpLadder.tpLocked
-                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/28'
-                          : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                      }`}
-                    >
-                      <Lock className="w-2.5 h-2.5 shrink-0" />
-                      {analytics.tpLadder.tpLockReasonSk}
-                    </span>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-zinc-300 font-medium">
-                      {analytics.tpLadder.rotationTargetSk}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Row 4: Collapsible State Breakdown ("Rozklad stavov") — Clean Non-Overlapping Header with "Upraviť" */}
-                <div className="rounded-xl bg-[#0B0F17] border border-white/[0.05] overflow-hidden">
-                  <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  {STAKING_YIELD_SYMBOLS.has(sym) && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setOpenBreakdown((prev) => ({ ...prev, [sym]: !prev[sym] }))
-                      }
-                      className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 hover:text-white min-w-0 text-left"
+                      onClick={() => onOpenStakingModal(sym)}
+                      title={`Zapísať staking výnos ${sym}`}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/28 text-emerald-300 text-[10px] font-medium transition"
                     >
-                      {breakdownVisible ? (
-                        <ChevronUp className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                      )}
-                      <span className="truncate">Rozklad stavov</span>
+                      <PlusCircle className="w-3 h-3 shrink-0" />
+                      <span className="hidden sm:inline">Výnos</span>
                     </button>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {STAKING_YIELD_SYMBOLS.has(sym) && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenStakingModal(sym)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/28 text-emerald-300 text-[10px] font-medium transition"
-                        >
-                          <PlusCircle className="w-3 h-3 shrink-0" />
-                          <span>Výnos</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        data-testid={`edit-state-btn-${sym}`}
-                        onClick={onOpenManualEntry}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-200 text-[10px] font-medium transition"
-                      >
-                        <Pencil className="w-3 h-3 shrink-0" />
-                        <span>Upraviť</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {breakdownVisible && (
-                    <div className="px-3 pb-3 pt-1.5 border-t border-white/[0.05] space-y-2">
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] data-value">
-                        <div className="rounded-lg bg-[#111620] p-2">
-                          <span className="text-[10px] text-zinc-400 block font-sans">Liquid (Voľné)</span>
-                          <strong className="text-white">
-                            {formatQtyCompact(sym, analytics.stateBreakdown.liquidQty)}
-                          </strong>
-                        </div>
-                        <div className="rounded-lg bg-[#111620] p-2">
-                          <span className="text-[10px] text-zinc-400 block font-sans">Staked (Delegované)</span>
-                          <strong className="text-teal-300">
-                            {formatQtyCompact(sym, analytics.stateBreakdown.stakedQty)}
-                          </strong>
-                        </div>
-                        <div className="rounded-lg bg-[#111620] p-2">
-                          <span className="text-[10px] text-zinc-400 block font-sans">Collateral (Zábezpeka)</span>
-                          <strong className="text-sky-300">
-                            {formatQtyCompact(sym, analytics.stateBreakdown.collateralQty)}
-                          </strong>
-                        </div>
-                        <div className="rounded-lg bg-[#111620] p-2">
-                          <span className="text-[10px] text-zinc-400 block font-sans">Borrow (Dlh / Margin)</span>
-                          <strong className="text-rose-300">
-                            {formatQtyCompact(sym, analytics.stateBreakdown.borrowQty)}
-                          </strong>
-                        </div>
-                      </div>
-                      <p className="text-[10px] text-zinc-500 data-value">
-                        Celkom = Voľné + Delegované + Zábezpeka − Dlh ={' '}
-                        <strong className="text-zinc-200">
-                          {formatQtyCompact(sym, analytics.stateBreakdown.netTotalQty)} {sym}
-                        </strong>
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {/* Row 5: Compact Collapsible 5-Factor Score */}
-                <div className="rounded-xl bg-[#0B0F17] border border-white/[0.05] overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setOpenFiveFactor((prev) => ({ ...prev, [sym]: !prev[sym] }))
-                    }
-                    className="w-full px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-medium text-zinc-300 hover:text-white"
-                  >
-                    <span className="flex items-center gap-1.5">
-                      {fiveFactorVisible ? (
-                        <ChevronUp className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                      )}
-                      <span>5-faktorové skóre</span>
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08] text-[10px] font-semibold text-emerald-300 data-value">
-                      {analytics.fiveFactorAvg} / 100
-                    </span>
-                  </button>
-
-                  {fiveFactorVisible && (
-                    <div className="px-3 pb-3 pt-1.5 border-t border-white/[0.05] space-y-1.5">
-                      {analytics.fiveFactors.map((factor) => (
-                        <div
-                          key={factor.labelSk}
-                          className="flex items-center justify-between gap-2 text-[11px]"
-                        >
-                          <span className="text-zinc-300 truncate">{factor.labelSk}</span>
-                          <div className="flex items-center gap-2 shrink-0 data-value">
-                            <span className="text-[10px] text-zinc-500">{factor.detailSk}</span>
-                            <span className="w-10 text-right font-semibold text-white">
-                              {factor.score}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
                   )}
                 </div>
               </article>
             );
           })}
         </div>
+
+        {/* AUTO-DISCOVERED WALLET TOKENS (>= $1.00, MARKED 'Z peňaženky') */}
+        {discoveredWalletTokens.length > 0 && (
+          <div
+            data-testid="discovered-wallet-tokens-section"
+            className="pt-3 border-t border-white/[0.06] space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Wallet className="w-4 h-4 text-sky-400 shrink-0" />
+                <h3 className="text-xs font-semibold text-sky-200">
+                  Automaticky nájdené v peňaženkách ({discoveredWalletTokens.length})
+                </h3>
+              </div>
+              <span className="text-[10px] text-zinc-400">
+                Hodnota ≥ $1 · Nemení váhy DCA stratégie
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {discoveredWalletTokens.map((tok) => {
+                const isEditing = editingTokenKey === tok.key;
+                const mcapText = formatCompactMcap(tok.marketCapUsd);
+                const pnlPos = tok.pnlUsd >= 0;
+
+                return (
+                  <article
+                    key={tok.key}
+                    data-testid={`discovered-token-${tok.symbol}`}
+                    className="rounded-xl bg-[#0D1422] border border-sky-500/20 p-3 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <TokenLogo
+                          symbol={tok.symbol}
+                          mintOrAddress={tok.mintOrAddress}
+                          logoUrl={tok.logoUrl}
+                          size="md"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-sm font-semibold text-white">{tok.symbol}</span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-200 font-medium">
+                              Z peňaženky
+                            </span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08] text-zinc-400">
+                              {NETWORK_LABEL_SK[tok.network]}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-zinc-400 data-value mt-0.5 truncate">
+                            {formatQtyCompact(tok.symbol, tok.quantity)} ks · {formatPriceUsd(tok.priceUsd)}
+                            {tok.change24hPct !== null && (
+                              <span
+                                className={
+                                  tok.change24hPct >= 0 ? ' text-emerald-400' : ' text-rose-400'
+                                }
+                              >
+                                {' '}({tok.change24hPct >= 0 ? '+' : ''}
+                                {tok.change24hPct.toFixed(1)} % 24h)
+                              </span>
+                            )}
+                            {mcapText ? ` · ${mcapText}` : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <p className="text-sm font-semibold text-white data-value">
+                          {formatUsd(tok.valueUsd, 2)}
+                        </p>
+                        <p
+                          className={`text-[11px] data-value mt-0.5 ${
+                            pnlPos ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {pnlPos ? '+' : ''}
+                          {formatUsd(tok.pnlUsd, 2)} ({formatPct(tok.pnlPct, 1, true)})
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Average Buy Price Row with 1-Click Inline Edit */}
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.05] text-[11px]">
+                      {isEditing ? (
+                        <div className="flex items-center gap-1.5 w-full">
+                          <span className="text-zinc-400 shrink-0">Priem. cena ($):</span>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            autoFocus
+                            data-testid={`edit-avg-price-input-${tok.symbol}`}
+                            value={editingPriceInput}
+                            onChange={(e) => setEditingPriceInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') saveEditingAvgPrice(tok.key);
+                              if (e.key === 'Escape') setEditingTokenKey(null);
+                            }}
+                            className="w-28 rounded-lg bg-[#080C17] border border-sky-400/40 px-2 py-1 text-xs text-white data-value focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => saveEditingAvgPrice(tok.key)}
+                            className="p-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300"
+                            aria-label="Uložiť priemernú cenu"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingTokenKey(null)}
+                            className="p-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-400"
+                            aria-label="Zrušiť"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <span className="text-zinc-400 data-value">
+                            Priemerná cena:{' '}
+                            <strong className="text-zinc-200">{formatPriceUsd(tok.avgBuyPriceUsd)}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            data-testid={`edit-avg-price-btn-${tok.symbol}`}
+                            onClick={() => {
+                              setEditingTokenKey(tok.key);
+                              setEditingPriceInput(String(tok.avgBuyPriceUsd));
+                            }}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium transition border ${
+                              tok.isEstimatedCostBasis
+                                ? 'bg-amber-500/12 border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
+                                : 'bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:bg-white/[0.09]'
+                            }`}
+                          >
+                            <Pencil className="w-2.5 h-2.5 shrink-0" />
+                            <span>
+                              {tok.isEstimatedCostBasis ? 'Odhad · upraviť' : 'Upraviť priem. cenu'}
+                            </span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

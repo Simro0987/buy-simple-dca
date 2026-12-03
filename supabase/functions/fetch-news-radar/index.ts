@@ -4,7 +4,108 @@ type ImportanceTier = 'KĽÚČOVÉ' | 'DÔLEŽITÉ' | 'INFO';
 
 const MAX_AGE_MS = 72 * 3600 * 1000;
 const FEED_TIMEOUT_MS = 4000;
+const TRANSLATE_TIMEOUT_MS = 3000;
 const MAX_ITEMS = 20;
+
+// In-memory headline translation cache keyed by article URL so each URL is translated once per isolate
+const translatedUrlCache = new Map<string, string>();
+
+const TRANSLATION_CACHE_ROW_ID = 'news_translations_sk';
+
+async function loadPersistentTranslationCache(): Promise<void> {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !serviceKey) return;
+  try {
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/market_cache?id=eq.${TRANSLATION_CACHE_ROW_ID}&select=payload`,
+      {
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+        },
+        signal: AbortSignal.timeout(1500),
+      },
+    );
+    if (!res.ok) return;
+    const rows = (await res.json()) as Array<{ payload?: Record<string, unknown> }>;
+    const map = rows?.[0]?.payload;
+    if (map && typeof map === 'object') {
+      for (const [k, v] of Object.entries(map)) {
+        if (typeof v === 'string' && v.length > 0) {
+          translatedUrlCache.set(k, v);
+        }
+      }
+    }
+  } catch {
+    // Non-blocking best-effort cache load
+  }
+}
+
+async function savePersistentTranslationCache(): Promise<void> {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !serviceKey || translatedUrlCache.size === 0) return;
+  try {
+    // Bound to 150 most recent URLs
+    const entries = Array.from(translatedUrlCache.entries()).slice(-150);
+    const payload = Object.fromEntries(entries);
+    await fetch(`${supabaseUrl}/rest/v1/market_cache`, {
+      method: 'POST',
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates',
+      },
+      body: JSON.stringify({
+        id: TRANSLATION_CACHE_ROW_ID,
+        updated_at: new Date().toISOString(),
+        sanity_status: 'OK',
+        payload,
+      }),
+      signal: AbortSignal.timeout(1500),
+    });
+  } catch {
+    // Non-blocking best-effort cache save
+  }
+}
+
+async function translateToSlovak(text: string, urlKey: string): Promise<string> {
+  const cached = translatedUrlCache.get(urlKey);
+  if (cached) return cached;
+  const clean = text.trim();
+  if (!clean) return clean;
+
+  // Fast zero-key public translation with strict 3s timeout; falls back to English on timeout
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TRANSLATE_TIMEOUT_MS);
+  try {
+    const res = await fetch(
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=sk&dt=t&q=${encodeURIComponent(clean)}`,
+      { signal: controller.signal },
+    );
+    if (res.ok) {
+      const json = (await res.json()) as unknown;
+      if (Array.isArray(json) && Array.isArray(json[0])) {
+        const translated = (json[0] as unknown[])
+          .map((seg) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+          .join('')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (translated.length >= 6) {
+          translatedUrlCache.set(urlKey, translated);
+          return translated;
+        }
+      }
+    }
+  } catch {
+    // Graceful fallback to original English headline
+  } finally {
+    clearTimeout(timer);
+  }
+  return clean;
+}
 
 const PUBLIC_RSS_FEEDS: ReadonlyArray<{ source: string; url: string }> = [
   { source: 'CoinDesk', url: 'https://www.coindesk.com/arc/outboundfeeds/rss/' },
@@ -303,7 +404,28 @@ Deno.serve(async (req) => {
       return tb - ta;
     });
 
-    const items = collected.slice(0, MAX_ITEMS);
+    const topItems = collected.slice(0, MAX_ITEMS);
+
+    // Load cached Slovak translations from market_cache before translating new URLs
+    await loadPersistentTranslationCache();
+    const beforeCacheSize = translatedUrlCache.size;
+
+    // Translate English RSS headlines into natural Slovak in parallel (cached by URL, 3s timeout each)
+    const items = await Promise.all(
+      topItems.map(async (item) => {
+        const titleSk = await translateToSlovak(item.title, item.url);
+        return {
+          ...item,
+          title: titleSk,
+          originalTitle: item.title,
+          translatedSk: titleSk !== item.title,
+        };
+      }),
+    );
+
+    if (translatedUrlCache.size > beforeCacheSize) {
+      await savePersistentTranslationCache();
+    }
 
     return new Response(
       JSON.stringify({

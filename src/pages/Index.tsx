@@ -67,7 +67,10 @@ export default function Index() {
     advisor.marketCache?.sanity_status !== 'VERIFY_DATA';
 
   const handleRefreshMarket = async () => {
-    const res = await advisor.syncMarket();
+    const [res, walletRes] = await Promise.all([
+      advisor.syncMarket(),
+      advisor.userWallets.length > 0 ? advisor.syncWalletsNow() : Promise.resolve([]),
+    ]);
     if (!res) {
       toast.error(
         advisor.syncError
@@ -78,6 +81,8 @@ export default function Index() {
     }
     if (res.sanity_warnings && res.sanity_warnings.length > 0) {
       toast.warning(`Dáta obnovené s upozornením: ${res.sanity_warnings[0]}`);
+    } else if (walletRes.length > 0) {
+      toast.success(`Trhové dáta, DeFi Saver aj peňaženky (${walletRes.length}) sú aktuálne.`);
     } else {
       toast.success('Živé trhové dáta a Exploit Sentinel sú aktuálne.');
     }
@@ -164,10 +169,10 @@ export default function Index() {
               <button
                 type="button"
                 onClick={handleRefreshMarket}
-                disabled={advisor.syncingMarket}
+                disabled={advisor.syncingMarket || advisor.syncingWallets}
                 aria-label="Obnoviť dáta"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-medium transition disabled:opacity-50 ${
-                  advisor.syncingMarket
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-medium transition disabled:opacity-60 ${
+                  advisor.syncingMarket || advisor.syncingWallets
                     ? 'bg-sky-500/10 border-sky-400/25 text-sky-300'
                     : dataIsFresh
                       ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/15'
@@ -176,7 +181,7 @@ export default function Index() {
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    advisor.syncingMarket
+                    advisor.syncingMarket || advisor.syncingWallets
                       ? 'bg-sky-400 animate-pulse'
                       : dataIsFresh
                         ? 'bg-emerald-400'
@@ -184,10 +189,16 @@ export default function Index() {
                   }`}
                 />
                 <span>
-                  {advisor.syncingMarket ? 'SYNC…' : dataIsFresh ? 'DÁTA OK' : 'OVERIŤ'}
+                  {advisor.syncingMarket || advisor.syncingWallets
+                    ? 'SYNC…'
+                    : dataIsFresh
+                      ? 'DÁTA OK'
+                      : 'OVERIŤ'}
                 </span>
                 <RefreshCw
-                  className={`w-3 h-3 shrink-0 ${advisor.syncingMarket ? 'animate-spin' : ''}`}
+                  className={`w-3 h-3 shrink-0 ${
+                    advisor.syncingMarket || advisor.syncingWallets ? 'animate-spin' : ''
+                  }`}
                 />
               </button>
 
@@ -286,11 +297,12 @@ export default function Index() {
                 btcPriceUsd={advisor.marketCache?.btc_price_usd ?? 0}
                 userWallets={advisor.userWallets}
                 syncingWallets={advisor.syncingWallets}
+                syncingMarket={advisor.syncingMarket}
                 walletDrift={advisor.walletDrift}
-                onSyncWallets={async () => {
-                  const res = await advisor.syncWalletsNow();
-                  toast.success(`Synchronizácia dokončená (${res.length} peňaženiek).`);
-                  return res;
+                discoveredWalletTokens={advisor.discoveredWalletTokens}
+                onUpdateDiscoveredAvgPrice={advisor.updateDiscoveredAvgPrice}
+                onSyncAllNow={async () => {
+                  await handleRefreshMarket();
                 }}
                 onApplyLiveDefiSaver={async () => {
                   await advisor.applyLiveDefiSaverData();

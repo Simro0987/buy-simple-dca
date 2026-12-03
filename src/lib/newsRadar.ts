@@ -12,6 +12,8 @@ export type NewsRadarTopicCategory = Exclude<NewsRadarCategory, 'TOP' | 'ALL'>;
 export interface NewsRadarItem {
   id: string;
   title: string;
+  originalTitle?: string;
+  translatedSk?: boolean;
   url: string;
   source: string;
   publishedAt: string | null;
@@ -269,24 +271,140 @@ export function filterAndSanitizeNewsRadar(
   };
 }
 
+const TRANSLATION_CACHE_KEY = 'btc_advisor_news_sk_cache_v1';
+const TRANSLATE_TIMEOUT_MS = 3000;
+const memoryTranslationCache = new Map<string, string>();
+
+function readTranslationCache(): Record<string, string> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(TRANSLATION_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeTranslationCacheEntry(url: string, translated: string): void {
+  memoryTranslationCache.set(url, translated);
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const current = readTranslationCache();
+    current[url] = translated;
+    // Keep cache bounded to 120 most recent URLs
+    const keys = Object.keys(current);
+    if (keys.length > 120) {
+      for (const k of keys.slice(0, keys.length - 120)) {
+        delete current[k];
+      }
+    }
+    window.localStorage.setItem(TRANSLATION_CACHE_KEY, JSON.stringify(current));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+/**
+ * Translates an English RSS headline into natural Slovak with URL-level caching
+ * and a strict 3s timeout. Returns the original English title safely on failure/timeout.
+ */
+export async function translateHeadlineToSlovak(
+  englishTitle: string,
+  articleUrl: string,
+): Promise<{ title: string; translatedSk: boolean }> {
+  const clean = String(englishTitle ?? '').trim();
+  if (!clean) return { title: clean, translatedSk: false };
+
+  const memHit = memoryTranslationCache.get(articleUrl);
+  if (memHit) return { title: memHit, translatedSk: true };
+
+  const stored = readTranslationCache()[articleUrl];
+  if (stored) {
+    memoryTranslationCache.set(articleUrl, stored);
+    return { title: stored, translatedSk: true };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TRANSLATE_TIMEOUT_MS);
+  try {
+    const res = await fetch(
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=sk&dt=t&q=${encodeURIComponent(clean)}`,
+      { signal: controller.signal },
+    );
+    if (res.ok) {
+      const json = (await res.json()) as unknown;
+      if (Array.isArray(json) && Array.isArray(json[0])) {
+        const translated = (json[0] as unknown[])
+          .map((seg) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+          .join('')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (translated.length >= 6) {
+          writeTranslationCacheEntry(articleUrl, translated);
+          return { title: translated, translatedSk: true };
+        }
+      }
+    }
+  } catch {
+    // Graceful fallback to original English headline
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return { title: clean, translatedSk: false };
+}
+
+export async function translateNewsItemsToSlovak(
+  items: readonly NewsRadarItem[],
+): Promise<NewsRadarItem[]> {
+  return Promise.all(
+    items.map(async (item) => {
+      if (item.translatedSk) return item;
+      const { title, translatedSk } = await translateHeadlineToSlovak(
+        item.originalTitle ?? item.title,
+        item.url,
+      );
+      return {
+        ...item,
+        originalTitle: item.originalTitle ?? item.title,
+        title,
+        translatedSk,
+      };
+    }),
+  );
+}
+
 export function normalizeNewsRadarResponse(raw: NewsRadarResponse | null): NewsRadarResponse | null {
   if (!raw || !Array.isArray(raw.items)) return null;
   const normalizedItems: NewsRadarItem[] = raw.items
     .filter((item) => item && typeof item.title === 'string' && typeof item.url === 'string')
     .map((item, idx) => {
       const { cleanText, injectionStripped } = sanitizeHeadline(decodeXmlEntities(item.title));
-      const { categories, isMacro } = categorizeNewsHeadline(cleanText);
-      const scored = scoreHeadlineImportance(cleanText);
+      const scoringSource = item.originalTitle ? decodeXmlEntities(item.originalTitle) : cleanText;
+      const { categories, isMacro } = categorizeNewsHeadline(scoringSource);
+      const scored = scoreHeadlineImportance(scoringSource);
+      const validImportance =
+        item.importance === 'KĽÚČOVÉ' || item.importance === 'DÔLEŽITÉ' || item.importance === 'INFO'
+          ? item.importance
+          : scored.tier;
+      const validRank: 3 | 2 | 1 =
+        item.importanceRank === 3 || item.importanceRank === 2 || item.importanceRank === 1
+          ? item.importanceRank
+          : scored.rank;
       return {
         id: item.id || `news-norm-${idx}`,
         title: cleanText,
+        originalTitle: item.originalTitle,
+        translatedSk: Boolean(item.translatedSk),
         url: item.url,
         source: item.source || 'RSS',
         publishedAt: item.publishedAt ?? null,
         categories: Array.isArray(item.categories) && item.categories.length > 0 ? item.categories : categories,
         isMacro: typeof item.isMacro === 'boolean' ? item.isMacro : isMacro,
-        importance: scored.tier,
-        importanceRank: scored.rank,
+        importance: validImportance,
+        importanceRank: validRank,
         injectionStripped: Boolean(item.injectionStripped || injectionStripped),
       };
     });
@@ -361,7 +479,10 @@ export async function fetchLiveNewsRadar(): Promise<NewsRadarResponse> {
     const { data, error } = await supabase.functions.invoke('fetch-news-radar', { body: {} });
     if (!error && data && Array.isArray((data as { items?: unknown }).items)) {
       const normalized = normalizeNewsRadarResponse(data as NewsRadarResponse);
-      if (normalized && normalized.items.length > 0) return normalized;
+      if (normalized && normalized.items.length > 0) {
+        const translated = await translateNewsItemsToSlovak(normalized.items);
+        return { ...normalized, items: translated };
+      }
     }
   } catch {
     // Fall through to free public CORS-friendly multi-source aggregation
@@ -422,7 +543,9 @@ export async function fetchLiveNewsRadar(): Promise<NewsRadarResponse> {
   }
 
   if (combined.length > 0) {
-    return filterAndSanitizeNewsRadar(combined, 20);
+    const base = filterAndSanitizeNewsRadar(combined, 20);
+    const translated = await translateNewsItemsToSlovak(base.items);
+    return { ...base, items: translated };
   }
 
   return {

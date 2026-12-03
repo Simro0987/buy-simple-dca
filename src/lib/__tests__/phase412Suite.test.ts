@@ -1,50 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateLimitAutoFills, buildAutoFillTag } from '@/lib/limitAutoFill';
 import {
-  computeAssetCardAnalytics,
-  computeWbtcRiskAndContrarianCheck,
+  computeBasketDonutData,
+  filterSeriesByTimeframe,
 } from '@/lib/portfolioAnalytics';
-import { ASSET_MAP, type AdvisorLimitOrder, type AdvisorTransaction, type MarketCache } from '@/lib/advisorAssets';
-import type { CycleEvaluationResult } from '@/lib/cycleEngine';
-import type { DefiSaverLeverageResult } from '@/lib/leverageEngine';
-import type { DcaHoldingRow, PortfolioAndRotationResult } from '@/lib/rotationEngine';
+import { ASSET_MAP, type AdvisorLimitOrder, type AdvisorTransaction } from '@/lib/advisorAssets';
+import type { PortfolioAndRotationResult } from '@/lib/rotationEngine';
+import type { VaultEngineResult } from '@/lib/vaultEngine';
 
-const mockCycle = (overrides: Partial<CycleEvaluationResult> = {}): CycleEvaluationResult => ({
-  sBtc: 34,
-  phase: 'ACCUMULATION',
-  noSellLock: true,
-  zone: { id: 'VALUE', labelSk: 'Hodnota', tone: 'emerald', min: 20, max: 45 },
-  btcUnder200wSma: true,
-  athDrawdownPct: -28,
-  statePatch: null,
-  ...overrides,
-} as CycleEvaluationResult);
-
-const mockLeverage = (overrides: Partial<DefiSaverLeverageResult> = {}): DefiSaverLeverageResult => ({
-  currentLtvPct: 24,
-  currentHealthFactor: 3.2,
-  currentLeverage: 1.24,
-  targetLeverage: 1.25,
-  currentRatioPct: 416,
-  liquidationPriceUsd: 35000,
-  highBorrowApyWarning: false,
-  borrowApyBadgeSk: 'Aave 4,2 %',
-  targetReasonSk: 'OK',
-  aaveUsdcBorrowApy: 4.2,
-  equity: {
-    coldStorageBtc: 0.5,
-    arbWbtc: 0.25,
-    defiDebtUsdc: 5000,
-    netAaveBtc: 0.19,
-    totalCoreBtc: 0.69,
-  },
-  autoRepay: { triggerRatioPct: 175, targetRatioPct: 210 },
-  autoBoost: { enabled: false, triggerRatioPct: 400, targetRatioPct: 350, statusLabelSk: 'Vypnuté' },
-  rebalance: { action: 'HOLD', actionUsdc: 0, headlineSk: 'Držať', detailSk: 'V pásme' },
-  ...overrides,
-} as DefiSaverLeverageResult);
-
-describe('Phase 4.12 — Limit Auto-Fill Engine (limitAutoFill.ts)', () => {
+describe('Limit Auto-Fill Engine (limitAutoFill.ts)', () => {
   const baseOrder: AdvisorLimitOrder = {
     id: 'lim-101',
     created_at: '2026-12-01T10:00:00.000Z',
@@ -118,114 +82,35 @@ describe('Phase 4.12 — Limit Auto-Fill Engine (limitAutoFill.ts)', () => {
   });
 });
 
-describe('Phase 4.12 — WBTC Risk Check & WACB / TP1-TP3 Ladder', () => {
-  it('flags WBTC/BTC peg warning when deviation exceeds 0.5% and stays OK within 0.5%', () => {
-    const okMarket = {
-      btc_price_usd: 90000,
-      btc_atr_14: 2700,
-      payload: { assets: { WBTC: { price_usd: 89910 } } },
-    } as unknown as MarketCache;
+describe('Core Portfolio Donut & Timeframe Filtering (portfolioAnalytics.ts)', () => {
+  it('computes 4-basket donut percentages summing cleanly to 100%', () => {
+    const mockPortfolio = {
+      dcaHoldings: [
+        { asset: ASSET_MAP.BTC, valueUsd: 5000 },
+        { asset: ASSET_MAP.SOL, valueUsd: 2000 },
+        { asset: ASSET_MAP.PENDLE, valueUsd: 1000 },
+      ],
+    } as unknown as PortfolioAndRotationResult;
+    const mockVault = { totalVaultUsd: 2000 } as unknown as VaultEngineResult;
 
-    const okRes = computeWbtcRiskAndContrarianCheck({
-      market: okMarket,
-      cycle: mockCycle(),
-      leverage: mockLeverage(),
-    });
-    expect(okRes.pegWarning).toBe(false);
-    expect(okRes.pegDeviationPct).toBeLessThanOrEqual(0.5);
-
-    const depegMarket = {
-      btc_price_usd: 90000,
-      btc_atr_14: 6000,
-      payload: { assets: { WBTC: { price_usd: 89000 } } }, // 1.11% depeg
-    } as unknown as MarketCache;
-
-    const warnRes = computeWbtcRiskAndContrarianCheck({
-      market: depegMarket,
-      cycle: mockCycle({ noSellLock: false, sBtc: 65 }),
-      leverage: mockLeverage({ currentLtvPct: 31 }),
-    });
-    expect(warnRes.pegWarning).toBe(true);
-    expect(warnRes.pegDeviationPct).toBeGreaterThan(0.5);
+    const slices = computeBasketDonutData({ portfolio: mockPortfolio, vault: mockVault });
+    expect(slices).toHaveLength(4);
+    expect(slices.find((s) => s.key === 'CORE')?.pct).toBe(50);
+    expect(slices.find((s) => s.key === 'SATELLITE')?.pct).toBe(20);
+    expect(slices.find((s) => s.key === 'HIGH_BETA')?.pct).toBe(10);
+    expect(slices.find((s) => s.key === 'VAULT')?.pct).toBe(20);
   });
 
-  it('computes deterministic WACB, TP1 (+15%), TP2 (+30%), TP3 (+50%), lock pill, and rotation targets', () => {
-    const solRow: DcaHoldingRow = {
-      asset: ASSET_MAP.SOL,
-      quantity: 10,
-      priceUsd: 110, // +10% above WACB $100 -> below +15% TP1 limit
-      valueUsd: 1100,
-      avgCostUsd: 100,
-      pnlUsdPct: 10,
-      shareOfDcaPct: 20,
-      gainVsBtcPct: 5,
-      altBtcPercentile2y: 45,
-    };
-
-    const txs: AdvisorTransaction[] = [
-      {
-        id: 't1',
-        created_at: '2026-11-01T00:00:00.000Z',
-        tx_type: 'BUY_DCA',
-        asset_symbol: 'SOL',
-        quantity: 5,
-        price_usd: 80,
-        total_usd: 400,
-        btc_price_at_tx: 80000,
-        price_in_btc: 0.001,
-        benchmark_btc_qty: 0.005,
-        note: null,
-      },
-      {
-        id: 't2',
-        created_at: '2026-11-15T00:00:00.000Z',
-        tx_type: 'BUY_LIMIT',
-        asset_symbol: 'SOL',
-        quantity: 5,
-        price_usd: 120,
-        total_usd: 600,
-        btc_price_at_tx: 85000,
-        price_in_btc: 0.0014,
-        benchmark_btc_qty: 0.007,
-        note: null,
-      },
+  it('filters series by 1W/1M/3M/1Y/ALL timeframe windows', () => {
+    const nowMs = new Date('2026-12-03T00:00:00Z').getTime();
+    const series = [
+      { label: 'old', createdAtIso: '2026-01-01T00:00:00Z' },
+      { label: 'm1', createdAtIso: '2026-11-20T00:00:00Z' },
+      { label: 'w1', createdAtIso: '2026-12-01T00:00:00Z' },
+      { label: 'now', createdAtIso: '2026-12-03T00:00:00Z' },
     ];
-
-    const custody: PortfolioAndRotationResult['custody'] = {
-      coldStorageBtc: 0.5,
-      arbWbtc: 0.25,
-      debtInBtc: 0.05,
-      netAaveBtc: 0.2,
-      totalCoreBtc: 0.7,
-      coldStorageUsd: 45000,
-      netAaveUsd: 18000,
-      coldSharePct: 71.4,
-      arbSharePct: 28.6,
-      skimAndLockAlert: false,
-      excessArbWbtc: 0,
-      excessArbWbtcUsd: 0,
-      pendingColdStorageUsd: 0,
-      coldBatchReady: false,
-      coldBatchProgressPct: 0,
-    };
-
-    const analytics = computeAssetCardAnalytics({
-      row: solRow,
-      transactions: txs,
-      market: { btc_price_usd: 90000, fear_greed_index: 42, payload: { assets: { SOL: { price_usd: 110, rsi_14: 52, sma_200: 105, change_7d_pct: 4 } } } } as unknown as MarketCache,
-      custody,
-      leverage: mockLeverage(),
-      noSellLock: false,
-    });
-
-    // WACB = ($400 + $600) / (5 + 5) = $100
-    expect(analytics.tpLadder.wacbUsd).toBe(100);
-    expect(analytics.tpLadder.tp1Usd).toBe(115);
-    expect(analytics.tpLadder.tp2Usd).toBe(130);
-    expect(analytics.tpLadder.tp3Usd).toBe(150);
-    expect(analytics.tpLadder.tpLocked).toBe(true);
-    expect(analytics.tpLadder.tpLockReasonSk).toContain('Zisk pod limitom (+15 %)');
-    expect(analytics.tpLadder.rotationTargetSk).toBe('Smerovať do: WBTC (Arbitrum) →');
-    expect(analytics.fiveFactors).toHaveLength(5);
+    expect(filterSeriesByTimeframe(series, '1W', nowMs)).toHaveLength(2);
+    expect(filterSeriesByTimeframe(series, '1M', nowMs)).toHaveLength(3);
+    expect(filterSeriesByTimeframe(series, 'ALL', nowMs)).toHaveLength(4);
   });
 });

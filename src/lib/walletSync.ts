@@ -1,11 +1,21 @@
 import { supabase } from '@/integrations/supabase/client';
-import type { AdvisorSymbol } from '@/lib/advisorAssets';
+import type { AdvisorSymbol, AdvisorTransaction } from '@/lib/advisorAssets';
 
-export type WalletType = 'ARBITRUM_EOA' | 'DEFI_SAVER_ARBITRUM' | 'SOLANA' | 'BTC_ADDRESS';
+export type WalletType =
+  | 'ARBITRUM_EOA'
+  | 'DEFI_SAVER_ARBITRUM'
+  | 'SOLANA'
+  | 'ETHEREUM_EOA'
+  | 'BTC_ADDRESS';
 
 export const WALLET_TYPE_META: Record<
   WalletType,
-  { labelSk: string; shortLabel: string; placeholder: string; networkBadge: 'ARBITRUM' | 'SOLANA' | 'BTC' }
+  {
+    labelSk: string;
+    shortLabel: string;
+    placeholder: string;
+    networkBadge: 'ARBITRUM' | 'SOLANA' | 'ETHEREUM' | 'BTC';
+  }
 > = {
   ARBITRUM_EOA: {
     labelSk: 'Arbitrum One (EOA peňaženka)',
@@ -20,13 +30,19 @@ export const WALLET_TYPE_META: Record<
     networkBadge: 'ARBITRUM',
   },
   SOLANA: {
-    labelSk: 'Solana (hlavná peňaženka)',
+    labelSk: 'Solana (hlavná peňaženka · SPL & Token-2022)',
     shortLabel: 'Solana',
     placeholder: 'So11... (32–44 znakov Base58)',
     networkBadge: 'SOLANA',
   },
+  ETHEREUM_EOA: {
+    labelSk: 'Ethereum Mainnet (EOA peňaženka)',
+    shortLabel: 'Ethereum EOA',
+    placeholder: '0x71C... (42 znakov)',
+    networkBadge: 'ETHEREUM',
+  },
   BTC_ADDRESS: {
-    labelSk: 'BTC Cold Storage (verejná adresa)',
+    labelSk: 'Bitcoin L1 Cold Storage (verejná adresa)',
     shortLabel: 'BTC Cold Storage',
     placeholder: 'bc1q... / bc1p... / 1... / 3...',
     networkBadge: 'BTC',
@@ -37,6 +53,7 @@ export const WALLET_TYPE_LABELS_SK: Record<WalletType, string> = {
   ARBITRUM_EOA: WALLET_TYPE_META.ARBITRUM_EOA.shortLabel,
   DEFI_SAVER_ARBITRUM: WALLET_TYPE_META.DEFI_SAVER_ARBITRUM.shortLabel,
   SOLANA: WALLET_TYPE_META.SOLANA.shortLabel,
+  ETHEREUM_EOA: WALLET_TYPE_META.ETHEREUM_EOA.shortLabel,
   BTC_ADDRESS: WALLET_TYPE_META.BTC_ADDRESS.shortLabel,
 };
 
@@ -53,8 +70,33 @@ export interface DefiSaverOnChainData {
   syncedAt: string;
 }
 
+export interface DiscoveredWalletToken {
+  /** Stable key: `${network}:${mintOrAddress || symbol}` */
+  key: string;
+  symbol: string;
+  name: string;
+  network: 'ARBITRUM' | 'ETHEREUM' | 'SOLANA' | 'BTC';
+  walletType: WalletType;
+  mintOrAddress: string;
+  quantity: number;
+  priceUsd: number;
+  valueUsd: number;
+  change24hPct: number | null;
+  marketCapUsd: number | null;
+  logoUrl: string | null;
+  program?: 'SPL' | 'TOKEN_2022' | 'ERC20' | 'NATIVE';
+}
+
+export interface AutoDiscoveredHolding extends DiscoveredWalletToken {
+  avgBuyPriceUsd: number;
+  isEstimatedCostBasis: boolean;
+  pnlUsd: number;
+  pnlPct: number;
+}
+
 export interface WalletSyncSnapshot {
-  balances: Partial<Record<AdvisorSymbol | 'ETH' | 'USDC', number>>;
+  balances: Partial<Record<AdvisorSymbol | 'ETH' | 'USDC' | 'USDT' | 'ARB' | 'cbBTC', number>>;
+  discoveredTokens?: DiscoveredWalletToken[];
   defiSaver?: DefiSaverOnChainData | null;
   rpcSource?: string;
   error?: string | null;
@@ -94,32 +136,74 @@ export interface WalletDriftSummary {
   drifts: PortfolioDriftItem[];
 }
 
-// ── Verified Arbitrum One Contract Addresses ──────────────────────────────────
+// ── Resilient Public RPC Endpoints ────────────────────────────────────────────
+export const ARBITRUM_PUBLIC_RPCS: readonly string[] = [
+  'https://arb1.arbitrum.io/rpc',
+  'https://arbitrum-one-rpc.publicnode.com',
+];
+
+export const ETHEREUM_PUBLIC_RPCS: readonly string[] = [
+  'https://ethereum-rpc.publicnode.com',
+  'https://eth.llamarpc.com',
+];
+
+export const SOLANA_PUBLIC_RPCS: readonly string[] = [
+  'https://solana-rpc.publicnode.com',
+  'https://rpc.ankr.com/solana',
+  'https://api.mainnet-beta.solana.com',
+];
+
+export const SOLANA_SPL_TOKEN_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+export const SOLANA_TOKEN_2022_PROGRAM_ID = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+
+// ── Verified Arbitrum One & Ethereum Mainnet Contract Addresses ───────────────
 export const ARBITRUM_AAVE_V3_POOL = '0x794a61358D6845594F94dc1DB02A252b5b4814aD';
 export const ARBITRUM_AAVE_A_WBTC = '0x078f358208685046a11C85e8ad32895DED33A249';
 export const ARBITRUM_AAVE_VAR_DEBT_USDC = '0xf611aEb5013fD2c0511c9CD55c7dc5C1140741A6';
 export const ARBITRUM_AAVE_VAR_DEBT_USDC_E = '0xFCCf3cAbbe80101232d343252614b6A3eE81C989';
 
 export const ARBITRUM_ERC20_CONTRACTS: ReadonlyArray<{
-  symbol: AdvisorSymbol | 'USDC';
+  symbol: AdvisorSymbol | 'USDC' | 'USDT' | 'ARB';
+  name: string;
   address: string;
   decimals: number;
 }> = [
-  { symbol: 'BTC', address: '0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f', decimals: 8 }, // WBTC
-  { symbol: 'wstETH', address: '0x5979D7b546E38E414F7E9822514be443A4800529', decimals: 18 },
-  { symbol: 'AAVE', address: '0xba5DdD1f9d7F570dc94a51479a000E3BCE967196', decimals: 18 },
-  { symbol: 'LINK', address: '0xf97f4df75117a78c1A5a0DBb814Af92458539FB4', decimals: 18 },
-  { symbol: 'PENDLE', address: '0x0c880f6761F1af8d9Aa9C466984b80DAb9a8c9e8', decimals: 18 },
-  { symbol: 'UNI', address: '0xFa7F8980b0f1E64A2062791cc3b0871572f1F7f0', decimals: 18 },
-  { symbol: 'USDC', address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', decimals: 6 },
-  { symbol: 'sUSDS', address: '0xddb46999f8891663a8f2828d25298f70416d7610', decimals: 18 },
+  { symbol: 'BTC', name: 'Wrapped BTC (Arbitrum)', address: '0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f', decimals: 8 },
+  { symbol: 'wstETH', name: 'Wrapped stETH', address: '0x5979D7b546E38E414F7E9822514be443A4800529', decimals: 18 },
+  { symbol: 'AAVE', name: 'Aave', address: '0xba5DdD1f9d7F570dc94a51479a000E3BCE967196', decimals: 18 },
+  { symbol: 'LINK', name: 'Chainlink', address: '0xf97f4df75117a78c1A5a0DBb814Af92458539FB4', decimals: 18 },
+  { symbol: 'PENDLE', name: 'Pendle', address: '0x0c880f6761F1af8d9Aa9C466984b80DAb9a8c9e8', decimals: 18 },
+  { symbol: 'UNI', name: 'Uniswap', address: '0xFa7F8980b0f1E64A2062791cc3b0871572f1F7f0', decimals: 18 },
+  { symbol: 'ARB', name: 'Arbitrum', address: '0x912CE59144191C1204E64559FE8253a0e49E6548', decimals: 18 },
+  { symbol: 'USDC', name: 'USD Coin', address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', decimals: 6 },
+  { symbol: 'USDT', name: 'Tether USD', address: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', decimals: 6 },
+  { symbol: 'sUSDS', name: 'Savings USDS', address: '0xddb46999f8891663a8f2828d25298f70416d7610', decimals: 18 },
+];
+
+export const ETHEREUM_ERC20_CONTRACTS: ReadonlyArray<{
+  symbol: AdvisorSymbol | 'USDC' | 'USDT' | 'cbBTC';
+  name: string;
+  address: string;
+  decimals: number;
+}> = [
+  { symbol: 'BTC', name: 'Wrapped BTC (Ethereum)', address: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599', decimals: 8 },
+  { symbol: 'cbBTC', name: 'Coinbase Wrapped BTC', address: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf', decimals: 8 },
+  { symbol: 'wstETH', name: 'Wrapped stETH', address: '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', decimals: 18 },
+  { symbol: 'AAVE', name: 'Aave', address: '0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9', decimals: 18 },
+  { symbol: 'LINK', name: 'Chainlink', address: '0x514910771AF9Ca656af840dff83E8264EcF986CA', decimals: 18 },
+  { symbol: 'PENDLE', name: 'Pendle', address: '0x808507121B80c02388fAd14726482e061B8da827', decimals: 18 },
+  { symbol: 'UNI', name: 'Uniswap', address: '0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984', decimals: 18 },
+  { symbol: 'USDC', name: 'USD Coin', address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6 },
+  { symbol: 'USDT', name: 'Tether USD', address: '0xdAC17F958D2ee523a2206206994597C13D831ec7', decimals: 6 },
+  { symbol: 'sUSDS', name: 'Savings USDS', address: '0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD', decimals: 18 },
 ];
 
 export const SOLANA_SPL_MINTS: ReadonlyArray<{
-  symbol: AdvisorSymbol | 'USDC';
+  symbol: AdvisorSymbol | 'USDC' | 'USDT';
   mint: string;
 }> = [
   { symbol: 'USDC', mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' },
+  { symbol: 'USDT', mint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB' },
   { symbol: 'RENDER', mint: 'rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof' },
   { symbol: 'MSTRx', mint: 'XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ' },
   { symbol: 'GLDx', mint: 'Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re' },
@@ -181,12 +265,17 @@ export function validatePublicWalletAddress(
   }
 
   // 3. Per-network public address validation
-  if (walletType === 'ARBITRUM_EOA' || walletType === 'DEFI_SAVER_ARBITRUM') {
+  if (
+    walletType === 'ARBITRUM_EOA' ||
+    walletType === 'DEFI_SAVER_ARBITRUM' ||
+    walletType === 'ETHEREUM_EOA'
+  ) {
     if (!EVM_ADDRESS_RX.test(trimmed)) {
+      const chainLabel = walletType === 'ETHEREUM_EOA' ? 'Ethereum' : 'Arbitrum / EVM';
       return {
         valid: false,
         normalizedAddress: '',
-        errorSk: 'Neplatná Arbitrum / EVM adresa — musí začínať 0x a mať presne 42 znakov.',
+        errorSk: `Neplatná ${chainLabel} adresa — musí začínať 0x a mať presne 42 znakov.`,
         rejectedReason: 'INVALID_FORMAT',
       };
     }
@@ -228,6 +317,81 @@ export function validatePublicWalletAddress(
   };
 }
 
+export interface SolanaParsedTokenAccount {
+  account?: {
+    data?: {
+      parsed?: {
+        info?: {
+          mint?: string;
+          tokenAmount?: {
+            uiAmount?: number | null;
+            uiAmountString?: string;
+            amount?: string;
+            decimals?: number;
+          };
+        };
+      };
+    };
+  };
+}
+
+export interface SolanaDualProgramParseResult {
+  knownBalances: Partial<Record<AdvisorSymbol | 'USDC' | 'USDT', number>>;
+  unknownMints: Array<{ mint: string; quantity: number; program: 'SPL' | 'TOKEN_2022' }>;
+}
+
+/**
+ * Pure parser for Solana dual-program token accounts (Standard SPL + Token-2022).
+ * Aggregates known Advisor mints AND extracts unknown mints (including xStocks & Token-2022 assets)
+ * for automatic portfolio discovery.
+ */
+export function parseSolanaDualProgramAccounts(
+  splAccounts: readonly SolanaParsedTokenAccount[],
+  token2022Accounts: readonly SolanaParsedTokenAccount[],
+): SolanaDualProgramParseResult {
+  const knownBalances: Partial<Record<AdvisorSymbol | 'USDC' | 'USDT', number>> = {};
+  const unknownMap = new Map<string, { mint: string; quantity: number; program: 'SPL' | 'TOKEN_2022' }>();
+  const mintMap = new Map(SOLANA_SPL_MINTS.map((m) => [m.mint, m.symbol]));
+
+  const ingest = (rows: readonly SolanaParsedTokenAccount[], program: 'SPL' | 'TOKEN_2022') => {
+    for (const acct of rows) {
+      const info = acct?.account?.data?.parsed?.info;
+      const mint = info?.mint?.trim();
+      if (!mint) continue;
+
+      const ta = info?.tokenAmount;
+      let qty = Number(ta?.uiAmount ?? 0);
+      if ((!Number.isFinite(qty) || qty <= 0) && ta?.uiAmountString) {
+        qty = Number(ta.uiAmountString);
+      }
+      if ((!Number.isFinite(qty) || qty <= 0) && ta?.amount && typeof ta.decimals === 'number') {
+        qty = Number(ta.amount) / 10 ** ta.decimals;
+      }
+      if (!Number.isFinite(qty) || qty <= 0) continue;
+
+      const knownSym = mintMap.get(mint);
+      if (knownSym) {
+        knownBalances[knownSym] = Number(((knownBalances[knownSym] ?? 0) + qty).toFixed(8));
+      } else {
+        const prev = unknownMap.get(mint);
+        unknownMap.set(mint, {
+          mint,
+          quantity: Number(((prev?.quantity ?? 0) + qty).toFixed(8)),
+          program: prev?.program ?? program,
+        });
+      }
+    }
+  };
+
+  ingest(splAccounts, 'SPL');
+  ingest(token2022Accounts, 'TOKEN_2022');
+
+  return {
+    knownBalances,
+    unknownMints: Array.from(unknownMap.values()),
+  };
+}
+
 export interface DecodedAaveAccountData {
   totalCollateralUsd: number;
   totalDebtUsd: number;
@@ -239,11 +403,6 @@ export interface DecodedAaveAccountData {
   collateralRatioPct: number | null;
 }
 
-/**
- * Pure ABI decoder for Aave V3 Pool `getUserAccountData(address)` (6 x uint256).
- * Base currency on Aave V3 Arbitrum is USD with 8 decimals (1e8).
- * Health factor is WAD (1e18); values > 1e6 represent "no debt" (infinite HF).
- */
 export function parseAaveUserAccountDataHex(hexResult: string): DecodedAaveAccountData | null {
   if (!hexResult || !hexResult.startsWith('0x')) return null;
   const clean = hexResult.slice(2);
@@ -254,8 +413,8 @@ export function parseAaveUserAccountDataHex(hexResult: string): DecodedAaveAccou
     const totalCollateralUsd = Number(word(0)) / 1e8;
     const totalDebtUsd = Number(word(1)) / 1e8;
     const availableBorrowsUsd = Number(word(2)) / 1e8;
-    const liquidationThresholdPct = Number(word(3)) / 100; // bps -> %
-    const maxLtvPct = Number(word(4)) / 100; // bps -> %
+    const liquidationThresholdPct = Number(word(3)) / 100;
+    const maxLtvPct = Number(word(4)) / 100;
     const rawHf = word(5);
 
     const hfNum = rawHf > BigInt('1000000000000000000000000') ? null : Number(rawHf) / 1e18;
@@ -315,12 +474,14 @@ export function computeWalletLedgerDrift(params: {
   const aggregatedOnChain: Partial<Record<AdvisorSymbol, number>> = {};
   let latestDefiSaver: DefiSaverOnChainData | null = null;
 
+  const NON_TRACKED_KEYS = new Set(['ETH', 'USDC', 'USDT', 'ARB', 'cbBTC']);
+
   for (const w of params.wallets) {
     const snap = w.last_sync_snapshot as WalletSyncSnapshot | undefined;
     if (!snap || typeof snap !== 'object') continue;
     if (snap.balances && typeof snap.balances === 'object') {
       for (const [rawSym, rawQty] of Object.entries(snap.balances)) {
-        if (rawSym === 'ETH' || rawSym === 'USDC') continue;
+        if (NON_TRACKED_KEYS.has(rawSym)) continue;
         const qty = Number(rawQty);
         if (!Number.isFinite(qty) || qty <= 0) continue;
         const sym = rawSym as AdvisorSymbol;
@@ -361,6 +522,102 @@ export function computeWalletLedgerDrift(params: {
   return { aggregatedOnChain, latestDefiSaver, drifts };
 }
 
+/**
+ * Projects auto-discovered wallet tokens (value >= $1.00) that are NOT yet held in the user's
+ * tracked DCA portfolio, without altering DCA strategy weights.
+ * Cost basis priority:
+ *   1. User custom override (if edited inline)
+ *   2. Historical transactions weighted average (if matching symbol buys exist)
+ *   3. Current live price (flagged `isEstimatedCostBasis = true` -> "Odhad · upraviť")
+ */
+export function deriveAutoDiscoveredPortfolioTokens(params: {
+  wallets: readonly UserWalletRow[];
+  trackedPortfolioSymbols: ReadonlySet<string>;
+  transactions: readonly AdvisorTransaction[];
+  customAvgPriceOverrides?: Readonly<Record<string, number>>;
+  minUsdValue?: number;
+}): AutoDiscoveredHolding[] {
+  const minUsd = params.minUsdValue ?? 1.0;
+  const merged = new Map<string, DiscoveredWalletToken>();
+
+  for (const w of params.wallets) {
+    const snap = w.last_sync_snapshot as WalletSyncSnapshot | undefined;
+    if (!snap || !Array.isArray(snap.discoveredTokens)) continue;
+    for (const tok of snap.discoveredTokens) {
+      if (!tok || !tok.symbol || !Number.isFinite(tok.quantity) || tok.quantity <= 0) continue;
+      if (params.trackedPortfolioSymbols.has(tok.symbol.toUpperCase())) continue;
+
+      const key = tok.key || `${tok.network}:${tok.mintOrAddress || tok.symbol.toUpperCase()}`;
+      const prev = merged.get(key);
+      if (prev) {
+        const nextQty = Number((prev.quantity + tok.quantity).toFixed(8));
+        const px = tok.priceUsd > 0 ? tok.priceUsd : prev.priceUsd;
+        merged.set(key, {
+          ...prev,
+          quantity: nextQty,
+          priceUsd: px,
+          valueUsd: Number((nextQty * px).toFixed(2)),
+          change24hPct: tok.change24hPct ?? prev.change24hPct,
+          marketCapUsd: tok.marketCapUsd ?? prev.marketCapUsd,
+          logoUrl: tok.logoUrl ?? prev.logoUrl,
+        });
+      } else {
+        merged.set(key, {
+          ...tok,
+          key,
+          valueUsd: Number((tok.quantity * tok.priceUsd).toFixed(2)),
+        });
+      }
+    }
+  }
+
+  // Precompute historical weighted average buy price per symbol from transactions
+  const histMap = new Map<string, { usd: number; qty: number }>();
+  for (const tx of params.transactions) {
+    if (tx.tx_type !== 'BUY_DCA' && tx.tx_type !== 'BUY_LIMIT') continue;
+    const sym = String(tx.asset_symbol ?? '').toUpperCase();
+    if (!sym || tx.quantity <= 0 || tx.total_usd <= 0) continue;
+    const prev = histMap.get(sym) ?? { usd: 0, qty: 0 };
+    histMap.set(sym, { usd: prev.usd + tx.total_usd, qty: prev.qty + tx.quantity });
+  }
+
+  const out: AutoDiscoveredHolding[] = [];
+  for (const tok of merged.values()) {
+    if (tok.valueUsd < minUsd) continue;
+
+    const customOverride = params.customAvgPriceOverrides?.[tok.key];
+    const hist = histMap.get(tok.symbol.toUpperCase());
+    const histAvg = hist && hist.qty > 0 ? hist.usd / hist.qty : null;
+
+    let avgBuyPriceUsd = tok.priceUsd;
+    let isEstimatedCostBasis = true;
+
+    if (typeof customOverride === 'number' && Number.isFinite(customOverride) && customOverride > 0) {
+      avgBuyPriceUsd = customOverride;
+      isEstimatedCostBasis = false;
+    } else if (histAvg !== null && Number.isFinite(histAvg) && histAvg > 0) {
+      avgBuyPriceUsd = Number(histAvg.toFixed(6));
+      isEstimatedCostBasis = false;
+    }
+
+    const costBasisUsd = tok.quantity * avgBuyPriceUsd;
+    const pnlUsd = Number((tok.valueUsd - costBasisUsd).toFixed(2));
+    const pnlPct =
+      costBasisUsd > 0 ? Number((((tok.valueUsd - costBasisUsd) / costBasisUsd) * 100).toFixed(2)) : 0;
+
+    out.push({
+      ...tok,
+      avgBuyPriceUsd,
+      isEstimatedCostBasis,
+      pnlUsd,
+      pnlPct,
+    });
+  }
+
+  out.sort((a, b) => b.valueUsd - a.valueUsd);
+  return out;
+}
+
 // ── Direct Free Public RPC Read-Only Client Fallback (6s strict timeout) ─────
 async function fetchJsonTimeout<T>(url: string, init?: RequestInit, timeoutMs = 6000): Promise<T | null> {
   const controller = new AbortController();
@@ -380,72 +637,305 @@ function encodeAddressArg(address: string): string {
   return address.toLowerCase().replace(/^0x/, '').padStart(64, '0');
 }
 
-async function arbEthCall(to: string, data: string): Promise<string | null> {
-  const rpcs = ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com'];
+async function evmRpcCall(
+  rpcs: readonly string[],
+  method: string,
+  params: unknown[],
+): Promise<{ result: string | null; rpcUsed: string | null }> {
   for (const rpc of rpcs) {
-    const res = await fetchJsonTimeout<{ result?: string }>(rpc, {
+    const res = await fetchJsonTimeout<{ result?: string; error?: unknown }>(rpc, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'eth_call',
-        params: [{ to, data }, 'latest'],
-      }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     });
-    if (res?.result && res.result.startsWith('0x')) return res.result;
+    if (res && !res.error && typeof res.result === 'string' && res.result.startsWith('0x')) {
+      return { result: res.result, rpcUsed: rpc };
+    }
   }
-  return null;
+  return { result: null, rpcUsed: null };
 }
 
-async function arbEthBalance(address: string): Promise<number> {
-  const res = await fetchJsonTimeout<{ result?: string }>('https://arb1.arbitrum.io/rpc', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'eth_getBalance',
-      params: [address, 'latest'],
-    }),
-  });
-  return parseErc20Uint256Hex(res?.result, 18);
+async function solanaRpcCall<T>(
+  method: string,
+  params: unknown[],
+): Promise<{ result: T | null; rpcUsed: string | null }> {
+  for (const rpc of SOLANA_PUBLIC_RPCS) {
+    const res = await fetchJsonTimeout<{ result?: T; error?: unknown }>(
+      rpc,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      },
+      6000,
+    );
+    if (res && !res.error && res.result !== undefined) {
+      return { result: res.result, rpcUsed: rpc };
+    }
+  }
+  return { result: null, rpcUsed: null };
+}
+
+/**
+ * Enriches unknown Solana mints or EVM tokens with live USD price, 24h change, market cap & logo
+ * via free public DexScreener / Jupiter / CoinGecko APIs (zero paid API keys).
+ */
+async function enrichSolanaUnknownMints(
+  unknownMints: Array<{ mint: string; quantity: number; program: 'SPL' | 'TOKEN_2022' }>,
+): Promise<DiscoveredWalletToken[]> {
+  if (unknownMints.length === 0) return [];
+  const slice = unknownMints.slice(0, 25);
+  const mintList = slice.map((m) => m.mint).join(',');
+
+  // Parallel DexScreener (price, 24h%, mcap, name, symbol, logo) + Jupiter Price v2
+  const [dexRes, jupRes] = await Promise.all([
+    fetchJsonTimeout<{
+      pairs?: Array<{
+        baseToken?: { address?: string; symbol?: string; name?: string };
+        priceUsd?: string;
+        priceChange?: { h24?: number };
+        marketCap?: number;
+        fdv?: number;
+        liquidity?: { usd?: number };
+        info?: { imageUrl?: string };
+      }>;
+    }>(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(mintList)}`, undefined, 5000),
+    fetchJsonTimeout<{
+      data?: Record<string, { price?: string }>;
+    }>(`https://api.jup.ag/price/v2?ids=${encodeURIComponent(mintList)}`, undefined, 4500),
+  ]);
+
+  // Pick highest-liquidity DexScreener pair per mint
+  const bestPairByMint = new Map<
+    string,
+    {
+      symbol: string;
+      name: string;
+      priceUsd: number;
+      change24hPct: number | null;
+      marketCapUsd: number | null;
+      logoUrl: string | null;
+      liq: number;
+    }
+  >();
+
+  for (const pair of dexRes?.pairs ?? []) {
+    const addr = pair.baseToken?.address;
+    if (!addr) continue;
+    const price = Number(pair.priceUsd ?? 0);
+    const liq = Number(pair.liquidity?.usd ?? 0);
+    const prev = bestPairByMint.get(addr);
+    if (!prev || liq > prev.liq) {
+      bestPairByMint.set(addr, {
+        symbol: pair.baseToken?.symbol?.trim() || addr.slice(0, 5),
+        name: pair.baseToken?.name?.trim() || pair.baseToken?.symbol?.trim() || addr.slice(0, 8),
+        priceUsd: Number.isFinite(price) ? price : 0,
+        change24hPct:
+          typeof pair.priceChange?.h24 === 'number' && Number.isFinite(pair.priceChange.h24)
+            ? Number(pair.priceChange.h24.toFixed(2))
+            : null,
+        marketCapUsd:
+          typeof pair.marketCap === 'number' && pair.marketCap > 0
+            ? pair.marketCap
+            : typeof pair.fdv === 'number' && pair.fdv > 0
+              ? pair.fdv
+              : null,
+        logoUrl: pair.info?.imageUrl ?? null,
+        liq,
+      });
+    }
+  }
+
+  const out: DiscoveredWalletToken[] = [];
+  for (const item of slice) {
+    const meta = bestPairByMint.get(item.mint);
+    const jupPx = Number(jupRes?.data?.[item.mint]?.price ?? 0);
+    const priceUsd = meta && meta.priceUsd > 0 ? meta.priceUsd : Number.isFinite(jupPx) ? jupPx : 0;
+    const valueUsd = Number((item.quantity * priceUsd).toFixed(2));
+    if (valueUsd < 1.0) continue;
+
+    out.push({
+      key: `SOLANA:${item.mint}`,
+      symbol: meta?.symbol || item.mint.slice(0, 5).toUpperCase(),
+      name: meta?.name || `Solana Token (${item.mint.slice(0, 6)}…)`,
+      network: 'SOLANA',
+      walletType: 'SOLANA',
+      mintOrAddress: item.mint,
+      quantity: item.quantity,
+      priceUsd,
+      valueUsd,
+      change24hPct: meta?.change24hPct ?? null,
+      marketCapUsd: meta?.marketCapUsd ?? null,
+      logoUrl: meta?.logoUrl ?? null,
+      program: item.program,
+    });
+  }
+  return out;
+}
+
+const COINGECKO_ID_BY_SYMBOL: Record<string, string> = {
+  ETH: 'ethereum',
+  BTC: 'bitcoin',
+  CBBTC: 'coinbase-wrapped-btc',
+  WSTETH: 'wrapped-steth',
+  AAVE: 'aave',
+  LINK: 'chainlink',
+  PENDLE: 'pendle',
+  UNI: 'uniswap',
+  ARB: 'arbitrum',
+  USDC: 'usd-coin',
+  USDT: 'tether',
+  SUSDS: 'susds',
+  SOL: 'solana',
+};
+
+async function fetchSimpleTokenQuotes(
+  symbols: string[],
+): Promise<Record<string, { priceUsd: number; change24hPct: number | null; marketCapUsd: number | null }>> {
+  const ids = Array.from(
+    new Set(symbols.map((s) => COINGECKO_ID_BY_SYMBOL[s.toUpperCase()]).filter(Boolean)),
+  );
+  if (ids.length === 0) return {};
+
+  const json = await fetchJsonTimeout<
+    Record<string, { usd?: number; usd_24h_change?: number; usd_market_cap?: number }>
+  >(
+    `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids.join(','))}&vs_currencies=usd&include_24hr_change=true&include_market_cap=true`,
+    undefined,
+    5000,
+  );
+  if (!json) return {};
+
+  const out: Record<string, { priceUsd: number; change24hPct: number | null; marketCapUsd: number | null }> = {};
+  for (const sym of symbols) {
+    const id = COINGECKO_ID_BY_SYMBOL[sym.toUpperCase()];
+    const row = id ? json[id] : undefined;
+    if (row && typeof row.usd === 'number' && row.usd > 0) {
+      out[sym.toUpperCase()] = {
+        priceUsd: row.usd,
+        change24hPct:
+          typeof row.usd_24h_change === 'number' ? Number(row.usd_24h_change.toFixed(2)) : null,
+        marketCapUsd: typeof row.usd_market_cap === 'number' ? row.usd_market_cap : null,
+      };
+    }
+  }
+  return out;
 }
 
 async function syncSingleWalletDirect(wallet: UserWalletRow): Promise<WalletSyncSnapshot> {
   const syncedAt = new Date().toISOString();
-  const balances: Partial<Record<AdvisorSymbol | 'ETH' | 'USDC', number>> = {};
+  const balances: WalletSyncSnapshot['balances'] = {};
+  const discoveredTokens: DiscoveredWalletToken[] = [];
 
-  if (wallet.wallet_type === 'ARBITRUM_EOA') {
+  const check = validatePublicWalletAddress(wallet.wallet_type, wallet.address);
+  if (!check.valid) {
+    return {
+      balances: {},
+      discoveredTokens: [],
+      syncedAt,
+      error: check.errorSk ?? 'Neplatná verejná adresa peňaženky.',
+    };
+  }
+
+  if (wallet.wallet_type === 'ARBITRUM_EOA' || wallet.wallet_type === 'ETHEREUM_EOA') {
+    const isEth = wallet.wallet_type === 'ETHEREUM_EOA';
+    const rpcs = isEth ? ETHEREUM_PUBLIC_RPCS : ARBITRUM_PUBLIC_RPCS;
+    const contracts = isEth ? ETHEREUM_ERC20_CONTRACTS : ARBITRUM_ERC20_CONTRACTS;
+    const network: 'ETHEREUM' | 'ARBITRUM' = isEth ? 'ETHEREUM' : 'ARBITRUM';
     const arg = encodeAddressArg(wallet.address);
-    const [ethBal, ...tokenResults] = await Promise.all([
-      arbEthBalance(wallet.address),
-      ...ARBITRUM_ERC20_CONTRACTS.map((t) => arbEthCall(t.address, `0x70a08231${arg}`)),
+
+    const [ethRes, ...tokenResults] = await Promise.all([
+      evmRpcCall(rpcs, 'eth_getBalance', [wallet.address, 'latest']),
+      ...contracts.map((t) => evmRpcCall(rpcs, 'eth_call', [{ to: t.address, data: `0x70a08231${arg}` }, 'latest'])),
     ]);
-    if (ethBal > 0) balances.ETH = Number(ethBal.toFixed(6));
-    ARBITRUM_ERC20_CONTRACTS.forEach((t, idx) => {
-      const val = parseErc20Uint256Hex(tokenResults[idx] ?? undefined, t.decimals);
-      if (val > 0) balances[t.symbol] = Number(val.toFixed(8));
+
+    if (!ethRes.rpcUsed && tokenResults.every((r) => !r.rpcUsed)) {
+      return {
+        balances: {},
+        discoveredTokens: [],
+        rpcSource: isEth ? 'Ethereum Mainnet RPC' : 'Arbitrum One RPC',
+        syncedAt,
+        error: isEth
+          ? 'Ethereum Mainnet RPC dočasne nedostupné (publicnode / llamarpc).'
+          : 'Arbitrum One RPC dočasne nedostupné.',
+      };
+    }
+
+    const foundNonZero: Array<{ symbol: string; name: string; address: string; quantity: number; program: 'NATIVE' | 'ERC20' }> = [];
+    const ethBal = parseErc20Uint256Hex(ethRes.result ?? undefined, 18);
+    if (ethBal > 0) {
+      balances.ETH = Number(ethBal.toFixed(6));
+      foundNonZero.push({ symbol: 'ETH', name: 'Ethereum', address: 'native', quantity: balances.ETH, program: 'NATIVE' });
+    }
+    contracts.forEach((t, idx) => {
+      const val = parseErc20Uint256Hex(tokenResults[idx]?.result ?? undefined, t.decimals);
+      if (val > 0) {
+        const rounded = Number(val.toFixed(8));
+        balances[t.symbol] = rounded;
+        foundNonZero.push({ symbol: t.symbol, name: t.name, address: t.address, quantity: rounded, program: 'ERC20' });
+      }
     });
-    return { balances, rpcSource: 'Arbitrum One RPC', syncedAt, error: null };
+
+    if (foundNonZero.length > 0) {
+      const quotes = await fetchSimpleTokenQuotes(foundNonZero.map((x) => x.symbol));
+      for (const item of foundNonZero) {
+        const q = quotes[item.symbol.toUpperCase()];
+        const priceUsd = q?.priceUsd ?? (item.symbol === 'USDC' || item.symbol === 'USDT' ? 1 : 0);
+        const valueUsd = Number((item.quantity * priceUsd).toFixed(2));
+        if (valueUsd >= 1.0) {
+          discoveredTokens.push({
+            key: `${network}:${item.address === 'native' ? item.symbol : item.address.toLowerCase()}`,
+            symbol: item.symbol,
+            name: item.name,
+            network,
+            walletType: wallet.wallet_type,
+            mintOrAddress: item.address,
+            quantity: item.quantity,
+            priceUsd,
+            valueUsd,
+            change24hPct: q?.change24hPct ?? null,
+            marketCapUsd: q?.marketCapUsd ?? null,
+            logoUrl: null,
+            program: item.program,
+          });
+        }
+      }
+    }
+
+    return {
+      balances,
+      discoveredTokens,
+      rpcSource: isEth ? 'Ethereum Mainnet RPC' : 'Arbitrum One RPC',
+      syncedAt,
+      error: null,
+    };
   }
 
   if (wallet.wallet_type === 'DEFI_SAVER_ARBITRUM') {
     const arg = encodeAddressArg(wallet.address);
-    // getUserAccountData(address) selector = 0xbf92857c
-    const [acctHex, aWbtcHex, debtUsdcHex, debtUsdceHex] = await Promise.all([
-      arbEthCall(ARBITRUM_AAVE_V3_POOL, `0xbf92857c${arg}`),
-      arbEthCall(ARBITRUM_AAVE_A_WBTC, `0x70a08231${arg}`),
-      arbEthCall(ARBITRUM_AAVE_VAR_DEBT_USDC, `0x70a08231${arg}`),
-      arbEthCall(ARBITRUM_AAVE_VAR_DEBT_USDC_E, `0x70a08231${arg}`),
+    const [acctRes, aWbtcRes, debtUsdcRes, debtUsdceRes] = await Promise.all([
+      evmRpcCall(ARBITRUM_PUBLIC_RPCS, 'eth_call', [{ to: ARBITRUM_AAVE_V3_POOL, data: `0xbf92857c${arg}` }, 'latest']),
+      evmRpcCall(ARBITRUM_PUBLIC_RPCS, 'eth_call', [{ to: ARBITRUM_AAVE_A_WBTC, data: `0x70a08231${arg}` }, 'latest']),
+      evmRpcCall(ARBITRUM_PUBLIC_RPCS, 'eth_call', [{ to: ARBITRUM_AAVE_VAR_DEBT_USDC, data: `0x70a08231${arg}` }, 'latest']),
+      evmRpcCall(ARBITRUM_PUBLIC_RPCS, 'eth_call', [{ to: ARBITRUM_AAVE_VAR_DEBT_USDC_E, data: `0x70a08231${arg}` }, 'latest']),
     ]);
 
-    const decoded = acctHex ? parseAaveUserAccountDataHex(acctHex) : null;
-    const collateralWbtc = Number(parseErc20Uint256Hex(aWbtcHex ?? undefined, 8).toFixed(8));
+    if (!acctRes.rpcUsed && !aWbtcRes.rpcUsed) {
+      return {
+        balances: {},
+        discoveredTokens: [],
+        rpcSource: 'Arbitrum Aave V3 Pool',
+        syncedAt,
+        error: 'Arbitrum Aave V3 RPC dočasne nedostupné.',
+      };
+    }
+
+    const decoded = acctRes.result ? parseAaveUserAccountDataHex(acctRes.result) : null;
+    const collateralWbtc = Number(parseErc20Uint256Hex(aWbtcRes.result ?? undefined, 8).toFixed(8));
     const debtUsdc = Number(
       (
-        parseErc20Uint256Hex(debtUsdcHex ?? undefined, 6) +
-        parseErc20Uint256Hex(debtUsdceHex ?? undefined, 6)
+        parseErc20Uint256Hex(debtUsdcRes.result ?? undefined, 6) +
+        parseErc20Uint256Hex(debtUsdceRes.result ?? undefined, 6)
       ).toFixed(2),
     );
 
@@ -462,52 +952,85 @@ async function syncSingleWalletDirect(wallet: UserWalletRow): Promise<WalletSync
       liquidationThresholdPct: decoded?.liquidationThresholdPct ?? 78,
       syncedAt,
     };
-    return { balances, defiSaver, rpcSource: 'Arbitrum Aave V3 Pool', syncedAt, error: null };
+    return { balances, discoveredTokens: [], defiSaver, rpcSource: 'Arbitrum Aave V3 Pool', syncedAt, error: null };
   }
 
   if (wallet.wallet_type === 'SOLANA') {
-    const rpc = 'https://api.mainnet-beta.solana.com';
-    const [solBalRes, splRes] = await Promise.all([
-      fetchJsonTimeout<{ result?: { value?: number } }>(rpc, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getBalance', params: [wallet.address] }),
-      }),
-      fetchJsonTimeout<{
-        result?: {
-          value?: Array<{
-            account?: { data?: { parsed?: { info?: { mint?: string; tokenAmount?: { uiAmount?: number } } } } };
-          }>;
-        };
-      }>(rpc, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 2,
-          method: 'getTokenAccountsByOwner',
-          params: [
-            wallet.address,
-            { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
-            { encoding: 'jsonParsed' },
-          ],
-        }),
-      }),
+    const [balRes, splRes, token2022Res] = await Promise.all([
+      solanaRpcCall<{ value?: number }>('getBalance', [wallet.address]),
+      solanaRpcCall<{ value?: SolanaParsedTokenAccount[] }>('getTokenAccountsByOwner', [
+        wallet.address,
+        { programId: SOLANA_SPL_TOKEN_PROGRAM_ID },
+        { encoding: 'jsonParsed' },
+      ]),
+      solanaRpcCall<{ value?: SolanaParsedTokenAccount[] }>('getTokenAccountsByOwner', [
+        wallet.address,
+        { programId: SOLANA_TOKEN_2022_PROGRAM_ID },
+        { encoding: 'jsonParsed' },
+      ]),
     ]);
 
-    const lamports = solBalRes?.result?.value ?? 0;
+    if (!balRes.rpcUsed && !splRes.rpcUsed && !token2022Res.rpcUsed) {
+      return {
+        balances: {},
+        discoveredTokens: [],
+        rpcSource: 'Solana RPC Fallback',
+        syncedAt,
+        error:
+          'Solana RPC uzly (PublicNode, Ankr, Mainnet-Beta) sú dočasne preťažené alebo nedostupné — skús o chvíľu.',
+      };
+    }
+
+    const lamports = balRes.result?.value ?? 0;
     if (lamports > 0) balances.SOL = Number((lamports / 1e9).toFixed(6));
 
-    const mintMap = new Map(SOLANA_SPL_MINTS.map((m) => [m.mint, m.symbol]));
-    for (const acct of splRes?.result?.value ?? []) {
-      const info = acct.account?.data?.parsed?.info;
-      const sym = info?.mint ? mintMap.get(info.mint) : undefined;
-      const uiAmt = Number(info?.tokenAmount?.uiAmount ?? 0);
-      if (sym && uiAmt > 0) {
-        balances[sym] = Number(((balances[sym] ?? 0) + uiAmt).toFixed(8));
+    const parsed = parseSolanaDualProgramAccounts(
+      splRes.result?.value ?? [],
+      token2022Res.result?.value ?? [],
+    );
+    Object.assign(balances, parsed.knownBalances);
+
+    const enrichedUnknown = await enrichSolanaUnknownMints(parsed.unknownMints);
+    discoveredTokens.push(...enrichedUnknown);
+
+    // Also include SOL / USDC / USDT as discoverable if >= $1.00
+    const nativeSymbols: Array<{ sym: string; name: string; qty: number; mint: string }> = [];
+    if ((balances.SOL ?? 0) > 0) nativeSymbols.push({ sym: 'SOL', name: 'Solana', qty: balances.SOL!, mint: 'So11111111111111111111111111111111111111112' });
+    if ((balances.USDC ?? 0) > 0) nativeSymbols.push({ sym: 'USDC', name: 'USD Coin (Solana)', qty: balances.USDC!, mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' });
+    if ((balances.USDT ?? 0) > 0) nativeSymbols.push({ sym: 'USDT', name: 'Tether USD (Solana)', qty: balances.USDT!, mint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB' });
+    if (nativeSymbols.length > 0) {
+      const quotes = await fetchSimpleTokenQuotes(nativeSymbols.map((n) => n.sym));
+      for (const n of nativeSymbols) {
+        const q = quotes[n.sym];
+        const px = q?.priceUsd ?? (n.sym === 'USDC' || n.sym === 'USDT' ? 1 : 0);
+        const val = Number((n.qty * px).toFixed(2));
+        if (val >= 1.0) {
+          discoveredTokens.push({
+            key: `SOLANA:${n.mint}`,
+            symbol: n.sym,
+            name: n.name,
+            network: 'SOLANA',
+            walletType: 'SOLANA',
+            mintOrAddress: n.mint,
+            quantity: n.qty,
+            priceUsd: px,
+            valueUsd: val,
+            change24hPct: q?.change24hPct ?? null,
+            marketCapUsd: q?.marketCapUsd ?? null,
+            logoUrl: null,
+            program: n.sym === 'SOL' ? 'NATIVE' : 'SPL',
+          });
+        }
       }
     }
-    return { balances, rpcSource: 'Solana Mainnet RPC', syncedAt, error: null };
+
+    return {
+      balances,
+      discoveredTokens,
+      rpcSource: balRes.rpcUsed ?? splRes.rpcUsed ?? 'Solana Mainnet RPC',
+      syncedAt,
+      error: null,
+    };
   }
 
   // BTC_ADDRESS via Mempool.space public API
@@ -521,9 +1044,10 @@ async function syncSingleWalletDirect(wallet: UserWalletRow): Promise<WalletSync
 
   return {
     balances,
+    discoveredTokens: [],
     rpcSource: 'Mempool.space API',
     syncedAt,
-    error: mempool ? null : 'Mempool.space API dočasne nedostupné',
+    error: mempool ? null : 'Mempool.space API dočasne nedostupné alebo neplatná BTC adresa.',
   };
 }
 
@@ -547,7 +1071,9 @@ export async function syncWalletsReadOnly(wallets: UserWalletRow[]): Promise<Use
     });
     if (!error && data && Array.isArray((data as { wallets?: unknown }).wallets)) {
       const byId = new Map<string, { last_synced_at: string; last_sync_snapshot: WalletSyncSnapshot }>();
-      for (const item of (data as { wallets: Array<{ id: string; last_synced_at: string; last_sync_snapshot: WalletSyncSnapshot }> }).wallets) {
+      for (const item of (
+        data as { wallets: Array<{ id: string; last_synced_at: string; last_sync_snapshot: WalletSyncSnapshot }> }
+      ).wallets) {
         byId.set(item.id, item);
       }
       return wallets.map((w) => {
@@ -562,9 +1088,26 @@ export async function syncWalletsReadOnly(wallets: UserWalletRow[]): Promise<Use
   }
 
   const snapshots = await Promise.all(wallets.map((w) => syncSingleWalletDirect(w)));
-  return wallets.map((w, idx) => ({
-    ...w,
-    last_synced_at: snapshots[idx].syncedAt,
-    last_sync_snapshot: snapshots[idx],
-  }));
+  return wallets.map((w, idx) => {
+    const fresh = snapshots[idx];
+    const prev = w.last_sync_snapshot;
+    const isEmptyTransientFailure =
+      Boolean(fresh.error) &&
+      Object.keys(fresh.balances ?? {}).length === 0 &&
+      (fresh.discoveredTokens?.length ?? 0) === 0;
+    const mergedSnapshot: WalletSyncSnapshot =
+      isEmptyTransientFailure && prev
+        ? {
+            ...prev,
+            rpcSource: fresh.rpcSource ?? prev.rpcSource,
+            error: fresh.error,
+            syncedAt: fresh.syncedAt,
+          }
+        : fresh;
+    return {
+      ...w,
+      last_synced_at: mergedSnapshot.syncedAt,
+      last_sync_snapshot: mergedSnapshot,
+    };
+  });
 }

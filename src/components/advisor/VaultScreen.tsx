@@ -16,6 +16,7 @@ import type { VaultEngineResult } from '@/lib/vaultEngine';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import { formatPriceUsd, formatUsd } from '@/components/advisor/formatters';
 import { CopyPill, NetworkBadge, formatDotDecimal } from '@/components/advisor/TerminalPrimitives';
+import { TokenLogo } from '@/components/TokenLogo';
 import {
   BRIDGE_MIN_USD,
   BTC_COLD_SWEEP_MIN_USD,
@@ -194,15 +195,18 @@ export function VaultScreen({
           {bearAmmoRows.map((row) => (
             <div key={row.symbol} className="obsidian-tile p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-semibold text-white">{row.symbol}</span>
-                    <NetworkBadge network={row.network} />
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <TokenLogo symbol={row.symbol} size="md" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-semibold text-white">{row.symbol}</span>
+                      <NetworkBadge network={row.network} />
+                    </div>
+                    <p className="text-[11px] text-zinc-400 data-value mt-1">
+                      {row.quantity.toLocaleString('sk-SK', { maximumFractionDigits: 4 })} ks ·{' '}
+                      {formatPriceUsd(row.priceUsd)}
+                    </p>
                   </div>
-                  <p className="text-[11px] text-zinc-400 data-value mt-1">
-                    {row.quantity.toLocaleString('sk-SK', { maximumFractionDigits: 4 })} ks ·{' '}
-                    {formatPriceUsd(row.priceUsd)}
-                  </p>
                 </div>
                 <div className="text-right shrink-0">
                   <p className="text-sm font-semibold text-white data-value">
@@ -262,15 +266,18 @@ export function VaultScreen({
           {permanentRows.map((row) => (
             <div key={row.symbol} className="obsidian-tile p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-semibold text-white">{row.symbol}</span>
-                    <NetworkBadge network="SOLANA" />
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <TokenLogo symbol={row.symbol} size="md" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-semibold text-white">{row.symbol}</span>
+                      <NetworkBadge network="SOLANA" />
+                    </div>
+                    <p className="text-[11px] text-zinc-400 data-value mt-1">
+                      {row.quantity.toLocaleString('sk-SK', { maximumFractionDigits: 4 })} ks ·{' '}
+                      {formatPriceUsd(row.priceUsd)}
+                    </p>
                   </div>
-                  <p className="text-[11px] text-zinc-400 data-value mt-1">
-                    {row.quantity.toLocaleString('sk-SK', { maximumFractionDigits: 4 })} ks ·{' '}
-                    {formatPriceUsd(row.priceUsd)}
-                  </p>
                 </div>
                 <div className="text-right shrink-0">
                   <p className="text-sm font-semibold text-white data-value">

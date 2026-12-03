@@ -93,8 +93,18 @@ const WALLET_TYPE_OPTIONS: { value: WalletType; label: string; placeholder: stri
   },
   {
     value: 'SOLANA',
-    label: 'Solana peňaženka (Solana · Base58)',
+    label: 'Solana peňaženka (Solana · SPL + Token-2022)',
     placeholder: '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin',
+  },
+  {
+    value: 'ETHEREUM_EOA',
+    label: 'Ethereum Mainnet peňaženka (ETH + ERC-20 · 0x...)',
+    placeholder: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+  },
+  {
+    value: 'BTC_ADDRESS',
+    label: 'Bitcoin L1 adresa (bc1... / 1... / 3...)',
+    placeholder: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh',
   },
 ];
 
@@ -652,7 +662,7 @@ export function PortfolioSettingsModal({
               <ShieldCheck className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
               <span>
                 <strong>100 % Read-Only (nulové privátne kľúče):</strong> Zadávaj výhradne verejné adresy.
-                Systém automaticky zablokuje akýkoľvek 64-hex privátny kľúč alebo seed frázu a číta len verejné RPC dáta výhradne zo sietí Arbitrum One (vrátane Aave V3) a Solana.
+                Systém automaticky zablokuje akýkoľvek 64-hex privátny kľúč, WIF alebo seed frázu a číta verejné dáta zo sietí Arbitrum One (vrátane Aave V3), Ethereum Mainnet, Solana (SPL + Token-2022) a Bitcoin L1.
               </span>
             </div>
 
@@ -809,13 +819,22 @@ export function PortfolioSettingsModal({
                           </div>
                         )}
 
+                        {Array.isArray(snap?.discoveredTokens) && snap.discoveredTokens.length > 0 && (
+                          <p className="text-[10px] text-sky-300">
+                            Nájdené tokeny v peňaženke: {snap.discoveredTokens.length} (≥ $1 sa automaticky pridajú do Portfólia so štítkom Z peňaženky)
+                          </p>
+                        )}
+
                         {typeof snap?.error === 'string' && snap.error && (
-                          <p className="text-[10px] text-amber-300">RPC upozornenie: {snap.error}</p>
+                          <p className="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-400/25 rounded-lg px-2 py-1">
+                            Diagnostika RPC: {snap.error}
+                          </p>
                         )}
 
                         <p className="text-[10px] text-zinc-500">
                           Posledná synchronizácia:{' '}
                           {w.last_synced_at ? formatDateSk(w.last_synced_at) : 'Zatiaľ nezosynchronizované'}
+                          {snap?.rpcSource ? ` · ${snap.rpcSource}` : ''}
                         </p>
                       </div>
                     );

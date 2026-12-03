@@ -38,6 +38,7 @@ import {
   formatUsd,
 } from '@/components/advisor/formatters';
 import { CopyPill, NetworkBadge, formatDotDecimal } from '@/components/advisor/TerminalPrimitives';
+import { TokenLogo } from '@/components/TokenLogo';
 
 interface Props {
   systemState: SystemState;
@@ -262,24 +263,27 @@ export function LimitsJournalScreen({
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-sm font-semibold text-white">{order.asset_symbol}</span>
-                          <NetworkBadge network={order.network} />
-                          <span
-                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                              countdown.expired
-                                ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
-                                : 'bg-sky-400/12 text-sky-300 border-sky-400/28'
-                            }`}
-                          >
-                            {countdown.labelSk}
-                          </span>
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <TokenLogo symbol={order.asset_symbol} size="sm" className="mt-0.5" />
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-sm font-semibold text-white">{order.asset_symbol}</span>
+                            <NetworkBadge network={order.network} />
+                            <span
+                              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                                countdown.expired
+                                  ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                                  : 'bg-sky-400/12 text-sky-300 border-sky-400/28'
+                              }`}
+                            >
+                              {countdown.labelSk}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-zinc-400 data-value">
+                            Cieľ: {formatPriceUsd(order.target_price_usd)} · Spot: {formatPriceUsd(spot)} ·{' '}
+                            {order.dex_venue}
+                          </p>
                         </div>
-                        <p className="text-[11px] text-zinc-400 data-value">
-                          Cieľ: {formatPriceUsd(order.target_price_usd)} · Spot: {formatPriceUsd(spot)} ·{' '}
-                          {order.dex_venue}
-                        </p>
                       </div>
                       <span className="text-base font-semibold text-white data-value shrink-0">
                         {formatUsd(order.order_usd, 2)}
@@ -445,18 +449,21 @@ export function LimitsJournalScreen({
                     className="p-3.5 hover:bg-white/[0.02] transition space-y-2"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-xs font-semibold text-white">{tx.asset_symbol}</span>
-                          <span
-                            className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${meta.pillClass}`}
-                          >
-                            {meta.label}
-                          </span>
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <TokenLogo symbol={tx.asset_symbol} size="sm" className="mt-0.5" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-semibold text-white">{tx.asset_symbol}</span>
+                            <span
+                              className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${meta.pillClass}`}
+                            >
+                              {meta.label}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-zinc-500 data-value mt-1">
+                            {formatDateSk(tx.created_at)}
+                          </p>
                         </div>
-                        <p className="text-[10px] text-zinc-500 data-value mt-1">
-                          {formatDateSk(tx.created_at)}
-                        </p>
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">

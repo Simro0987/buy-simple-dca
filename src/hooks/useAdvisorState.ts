@@ -22,7 +22,6 @@ import {
 import {
   invokeGenerateAiBriefing,
   isMarketCacheStale,
-  needsAutoRefreshOnOpen,
   syncLiveMarketData,
   syncSecuritySentinel,
   triggerTelegramAlert,
@@ -30,8 +29,10 @@ import {
 import type { ParsedImportRow } from '@/lib/portfolioImport';
 import {
   computeWalletLedgerDrift,
+  deriveAutoDiscoveredPortfolioTokens,
   syncWalletsReadOnly,
   validatePublicWalletAddress,
+  type AutoDiscoveredHolding,
   type PortfolioDriftItem,
   type UserWalletRow,
   type WalletType,
@@ -48,6 +49,7 @@ import {
   fetchLiveNewsRadar,
   isNewsRadarCacheFresh,
   normalizeNewsRadarResponse,
+  translateNewsItemsToSlovak,
   type NewsRadarResponse,
 } from '@/lib/newsRadar';
 import { evaluateBtcCycle } from '@/lib/cycleEngine';
@@ -160,6 +162,9 @@ export function useAdvisorState() {
     readLocal<UserWalletRow[]>(storageKey(uid, 'user_wallets'), []),
   );
   const [syncingWallets, setSyncingWallets] = useState(false);
+  const [discoveredAvgPriceOverrides, setDiscoveredAvgPriceOverrides] = useState<Record<string, number>>(() =>
+    readLocal<Record<string, number>>(storageKey(uid, 'discovered_avg_prices'), {}),
+  );
   const [vaultSecrets, setVaultSecrets] = useState<VaultSecretsStatus>(DEFAULT_VAULT_SECRETS_STATUS);
   const [savingSecrets, setSavingSecrets] = useState(false);
   const [secretsStatusMsg, setSecretsStatusMsg] = useState<string | null>(null);
@@ -284,6 +289,7 @@ export function useAdvisorState() {
     async function bootstrap() {
       setLoadingInitial(true);
       let loadedMarket: MarketCache | null = readLocal<MarketCache | null>(storageKey(uid, 'market_cache'), null);
+      let loadedWallets: UserWalletRow[] = readLocal<UserWalletRow[]>(storageKey(uid, 'user_wallets'), []);
       let loadedState: SystemState = {
         ...DEFAULT_SYSTEM_STATE,
         ...readLocal<Partial<SystemState>>(storageKey(uid, 'system_state'), DEFAULT_SYSTEM_STATE),
@@ -342,8 +348,9 @@ export function useAdvisorState() {
               writeLocal(storageKey(uid, 'telegram_logs'), tgRes.data);
             }
             if (Array.isArray(walletsRes?.data)) {
-              setUserWallets(walletsRes.data as UserWalletRow[]);
-              writeLocal(storageKey(uid, 'user_wallets'), walletsRes.data);
+              loadedWallets = walletsRes.data as UserWalletRow[];
+              setUserWallets(loadedWallets);
+              writeLocal(storageKey(uid, 'user_wallets'), loadedWallets);
             }
           }
           // Load masked encrypted vault status (never returns plaintext keys)
@@ -363,6 +370,15 @@ export function useAdvisorState() {
         );
         if (cachedNews && isNewsRadarCacheFresh(cachedNews)) {
           setNewsRadar(cachedNews);
+          if (cachedNews.items.some((it) => !it.translatedSk)) {
+            void translateNewsItemsToSlovak(cachedNews.items).then((translated) => {
+              if (!cancelled && translated.length > 0) {
+                const updated = { ...cachedNews, items: translated };
+                setNewsRadar(updated);
+                writeLocal(storageKey(uid, 'news_radar'), updated);
+              }
+            });
+          }
         } else {
           setLoadingNewsRadar(true);
           fetchLiveNewsRadar()
@@ -378,11 +394,54 @@ export function useAdvisorState() {
         }
       }
 
-      if (!cancelled && needsAutoRefreshOnOpen(loadedMarket)) {
-        await syncMarket({
-          mstrBtcHoldings: loadedState.mstr_btc_holdings,
-          mstrDilutedShares: loadedState.mstr_diluted_shares,
-        });
+      // Phase 4.13: Full Auto-Sync on app load (market data + DeFi Saver + all connected read-only wallets)
+      if (!cancelled) {
+        const bgTasks: Promise<unknown>[] = [
+          syncMarket({
+            mstrBtcHoldings: loadedState.mstr_btc_holdings,
+            mstrDilutedShares: loadedState.mstr_diluted_shares,
+          }),
+        ];
+
+        if (loadedWallets.length > 0) {
+          bgTasks.push(
+            (async () => {
+              setSyncingWallets(true);
+              try {
+                const synced = await syncWalletsReadOnly(loadedWallets);
+                if (cancelled || !mountedRef.current) return;
+                setUserWallets(synced);
+                writeLocal(storageKey(uid, 'user_wallets'), synced);
+                // Automatically update live DeFi Saver collateral & debt if connected
+                const defiSaverWallet = synced.find(
+                  (w) =>
+                    w.wallet_type === 'DEFI_SAVER_ARBITRUM' &&
+                    w.last_sync_snapshot?.defiSaver &&
+                    (w.last_sync_snapshot.defiSaver.collateralWbtc > 0 ||
+                      w.last_sync_snapshot.defiSaver.debtUsdc > 0),
+                );
+                const liveDefi = defiSaverWallet?.last_sync_snapshot?.defiSaver;
+                if (liveDefi) {
+                  const nextState: SystemState = {
+                    ...loadedState,
+                    defi_collateral_wbtc: Number(liveDefi.collateralWbtc.toFixed(8)),
+                    defi_initial_collateral_wbtc:
+                      loadedState.defi_initial_collateral_wbtc > 0
+                        ? loadedState.defi_initial_collateral_wbtc
+                        : Number(liveDefi.collateralWbtc.toFixed(8)),
+                    defi_debt_usdc: Number(liveDefi.debtUsdc.toFixed(2)),
+                    updated_at: new Date().toISOString(),
+                  };
+                  await persistSystemState(nextState);
+                }
+              } finally {
+                if (!cancelled && mountedRef.current) setSyncingWallets(false);
+              }
+            })(),
+          );
+        }
+
+        void Promise.allSettled(bgTasks);
       }
     }
 
@@ -392,6 +451,54 @@ export function useAdvisorState() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid, isSupabaseAuthed]);
+
+  // Keep latest refs for the 10-minute silent auto-refresh timer
+  const userWalletsRef = useRef<UserWalletRow[]>(userWallets);
+  userWalletsRef.current = userWallets;
+  const systemStateRef = useRef<SystemState>(systemState);
+  systemStateRef.current = systemState;
+
+  // Phase 4.13: Silent background refresh every 10 minutes while active
+  useEffect(() => {
+    const TEN_MINUTES_MS = 10 * 60 * 1000;
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const curState = systemStateRef.current;
+      void syncMarket({
+        mstrBtcHoldings: curState.mstr_btc_holdings,
+        mstrDilutedShares: curState.mstr_diluted_shares,
+      });
+      const wallets = userWalletsRef.current;
+      if (wallets.length > 0) {
+        setSyncingWallets(true);
+        void syncWalletsReadOnly(wallets)
+          .then(async (synced) => {
+            if (!mountedRef.current) return;
+            setUserWallets(synced);
+            writeLocal(storageKey(uid, 'user_wallets'), synced);
+            const liveDefi = synced.find(
+              (w) =>
+                w.wallet_type === 'DEFI_SAVER_ARBITRUM' &&
+                w.last_sync_snapshot?.defiSaver &&
+                (w.last_sync_snapshot.defiSaver.collateralWbtc > 0 ||
+                  w.last_sync_snapshot.defiSaver.debtUsdc > 0),
+            )?.last_sync_snapshot?.defiSaver;
+            if (liveDefi) {
+              await persistSystemState({
+                ...systemStateRef.current,
+                defi_collateral_wbtc: Number(liveDefi.collateralWbtc.toFixed(8)),
+                defi_debt_usdc: Number(liveDefi.debtUsdc.toFixed(2)),
+                updated_at: new Date().toISOString(),
+              });
+            }
+          })
+          .finally(() => {
+            if (mountedRef.current) setSyncingWallets(false);
+          });
+      }
+    }, TEN_MINUTES_MS);
+    return () => clearInterval(interval);
+  }, [uid, syncMarket, persistSystemState]);
 
   // ── Pure deterministic engine chain ─────────────────────────────────────
   const preliminaryPortfolio = useMemo(
@@ -550,6 +657,31 @@ export function useAdvisorState() {
       pricesUsd,
     });
   }, [userWallets, portfolio.custody, portfolio.dcaHoldings, portfolio.vaultQuantities, marketCache]);
+
+  // Phase 4.13: Auto-discovered unknown wallet tokens (value >= $1.00, marked 'Z peňaženky')
+  const discoveredWalletTokens = useMemo<AutoDiscoveredHolding[]>(() => {
+    const trackedPortfolioSymbols = new Set<string>(
+      ALL_DCA_ASSETS.map((a) => a.symbol.toUpperCase()),
+    );
+    return deriveAutoDiscoveredPortfolioTokens({
+      wallets: userWallets,
+      trackedPortfolioSymbols,
+      transactions,
+      customAvgPriceOverrides: discoveredAvgPriceOverrides,
+    });
+  }, [userWallets, transactions, discoveredAvgPriceOverrides]);
+
+  const updateDiscoveredAvgPrice = useCallback(
+    (tokenKey: string, avgBuyPriceUsd: number) => {
+      if (!Number.isFinite(avgBuyPriceUsd) || avgBuyPriceUsd <= 0) return;
+      setDiscoveredAvgPriceOverrides((prev) => {
+        const next = { ...prev, [tokenKey]: Number(avgBuyPriceUsd.toFixed(6)) };
+        writeLocal(storageKey(uid, 'discovered_avg_prices'), next);
+        return next;
+      });
+    },
+    [uid],
+  );
 
   const expiredOpenLimitsCount = useMemo(() => {
     const nowMs = Date.now();
@@ -1504,9 +1636,34 @@ export function useAdvisorState() {
           // non-fatal
         }
       }
+      // Auto-sync the newly added wallet immediately in the background
+      void syncWalletsReadOnly(next).then(async (synced) => {
+        if (!mountedRef.current) return;
+        setUserWallets(synced);
+        writeLocal(storageKey(uid, 'user_wallets'), synced);
+        const liveDefi = synced.find(
+          (w) =>
+            w.wallet_type === 'DEFI_SAVER_ARBITRUM' &&
+            w.last_sync_snapshot?.defiSaver &&
+            (w.last_sync_snapshot.defiSaver.collateralWbtc > 0 ||
+              w.last_sync_snapshot.defiSaver.debtUsdc > 0),
+        )?.last_sync_snapshot?.defiSaver;
+        if (liveDefi) {
+          await persistSystemState({
+            ...systemStateRef.current,
+            defi_collateral_wbtc: Number(liveDefi.collateralWbtc.toFixed(8)),
+            defi_initial_collateral_wbtc:
+              systemStateRef.current.defi_initial_collateral_wbtc > 0
+                ? systemStateRef.current.defi_initial_collateral_wbtc
+                : Number(liveDefi.collateralWbtc.toFixed(8)),
+            defi_debt_usdc: Number(liveDefi.debtUsdc.toFixed(2)),
+            updated_at: new Date().toISOString(),
+          });
+        }
+      });
       return { ok: true, errorSk: null, wallet: newRow };
     },
-    [userWallets, uid, isSupabaseAuthed],
+    [userWallets, uid, isSupabaseAuthed, persistSystemState],
   );
 
   const deleteUserWallet = useCallback(
@@ -1535,12 +1692,31 @@ export function useAdvisorState() {
         if (!mountedRef.current) return synced;
         setUserWallets(synced);
         writeLocal(storageKey(uid, 'user_wallets'), synced);
+        const liveDefi = synced.find(
+          (w) =>
+            w.wallet_type === 'DEFI_SAVER_ARBITRUM' &&
+            w.last_sync_snapshot?.defiSaver &&
+            (w.last_sync_snapshot.defiSaver.collateralWbtc > 0 ||
+              w.last_sync_snapshot.defiSaver.debtUsdc > 0),
+        )?.last_sync_snapshot?.defiSaver;
+        if (liveDefi) {
+          await persistSystemState({
+            ...systemStateRef.current,
+            defi_collateral_wbtc: Number(liveDefi.collateralWbtc.toFixed(8)),
+            defi_initial_collateral_wbtc:
+              systemStateRef.current.defi_initial_collateral_wbtc > 0
+                ? systemStateRef.current.defi_initial_collateral_wbtc
+                : Number(liveDefi.collateralWbtc.toFixed(8)),
+            defi_debt_usdc: Number(liveDefi.debtUsdc.toFixed(2)),
+            updated_at: new Date().toISOString(),
+          });
+        }
         return synced;
       } finally {
         if (mountedRef.current) setSyncingWallets(false);
       }
     },
-    [userWallets, uid],
+    [userWallets, uid, persistSystemState],
   );
 
   const applyLiveDefiSaverData = useCallback(async () => {
@@ -1657,6 +1833,8 @@ export function useAdvisorState() {
     userWallets,
     syncingWallets,
     walletDrift,
+    discoveredWalletTokens,
+    updateDiscoveredAvgPrice,
     vaultSecrets,
     savingSecrets,
     secretsStatusMsg,
