@@ -273,7 +273,6 @@ export default function Index() {
 
             {activeTab === 'portfolio' && (
               <PortfolioScreen
-                systemState={advisor.systemState}
                 market={advisor.marketCache}
                 cycle={advisor.cycle}
                 portfolio={advisor.portfolio}
@@ -282,7 +281,6 @@ export default function Index() {
                 leverage={advisor.leverage}
                 transactions={advisor.transactions}
                 activeDcaSymbols={advisor.activeDcaSymbols}
-                compoundUsdcBorrowApy={advisor.compoundUsdcBorrowApy}
                 benchmarkSeries={advisor.benchmarkTimeSeries}
                 netWorthVsInvestedSeries={advisor.netWorthVsInvestedSeries}
                 btcPriceUsd={advisor.marketCache?.btc_price_usd ?? 0}

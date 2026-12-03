@@ -4,7 +4,6 @@ import {
   computeAssetCardAnalytics,
   computeWbtcRiskAndContrarianCheck,
 } from '@/lib/portfolioAnalytics';
-import { evaluateDefiBrain } from '@/lib/defiBrain';
 import { ASSET_MAP, type AdvisorLimitOrder, type AdvisorTransaction, type MarketCache } from '@/lib/advisorAssets';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import type { DefiSaverLeverageResult } from '@/lib/leverageEngine';
@@ -228,53 +227,5 @@ describe('Phase 4.12 — WBTC Risk Check & WACB / TP1-TP3 Ladder', () => {
     expect(analytics.tpLadder.tpLockReasonSk).toContain('Zisk pod limitom (+15 %)');
     expect(analytics.tpLadder.rotationTargetSk).toBe('Smerovať do: WBTC (Arbitrum) →');
     expect(analytics.fiveFactors).toHaveLength(5);
-  });
-});
-
-describe('Phase 4.12 — 4-Layer DeFi Brain (200D SMA Boost Lock, 78% LTV Liquidation, Refinancing Alert)', () => {
-  it('hard-locks Boost below 200D SMA and computes exact 78% LTV liquidation price', () => {
-    const brain = evaluateDefiBrain({
-      btcPriceUsd: 78000,
-      btc200dSma: 85000, // BTC < 200D SMA -> hard lock!
-      coldStorageBtc: 0.5,
-      defiCollateralWbtc: 0.5, // $39,000 collateral
-      defiDebtUsdc: 12000, // 30.77% LTV -> triggers LTV >= 30% warning!
-      aaveUsdcBorrowApy: 6.2,
-      compoundUsdcBorrowApy: 4.1, // Spread = 2.1% > 1.5% -> Refinancing Alert!
-      sBtc: 38,
-      fearGreedIndex: 35,
-      athPriceUsd: 110000,
-    });
-
-    expect(brain.boostLockedBelow200dSma).toBe(true);
-    expect(brain.maxAllowedLeverage).toBe(1.0);
-    expect(brain.boostLockBannerSk).toContain('pod 200D SMA');
-    expect(brain.ltvWarningActive).toBe(true);
-    expect(brain.refinancingAlertActive).toBe(true);
-    expect(brain.apySpreadPct).toBeCloseTo(2.1, 2);
-
-    // Liquidation Price (78% LTV) = 12000 / (0.5 * 0.78) = 30769.23
-    expect(brain.liquidationPrice78Usd).toBeCloseTo(30769.23, 2);
-    expect(brain.unwindLadder).toHaveLength(3);
-  });
-
-  it('unlocks Boost above 200D SMA and suppresses Refinancing Alert when spread <= 1.5%', () => {
-    const brain = evaluateDefiBrain({
-      btcPriceUsd: 95000,
-      btc200dSma: 85000,
-      coldStorageBtc: 0.67,
-      defiCollateralWbtc: 0.33,
-      defiDebtUsdc: 5000,
-      aaveUsdcBorrowApy: 5.0,
-      compoundUsdcBorrowApy: 4.0, // Spread = 1.0% <= 1.5%
-      sBtc: 52,
-      fearGreedIndex: 55,
-    });
-
-    expect(brain.boostLockedBelow200dSma).toBe(false);
-    expect(brain.maxAllowedLeverage).toBe(1.33);
-    expect(brain.ltvWarningActive).toBe(false);
-    expect(brain.refinancingAlertActive).toBe(false);
-    expect(brain.liveGuardianPhase).toBe('PHASE_0_STABLE');
   });
 });

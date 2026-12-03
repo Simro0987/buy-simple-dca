@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   HardDrive,
+  Landmark,
   Lock,
   Pencil,
   PieChart as PieChartIcon,
@@ -35,7 +36,6 @@ import type {
   AdvisorSymbol,
   AdvisorTransaction,
   MarketCache,
-  SystemState,
 } from '@/lib/advisorAssets';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import type { BenchmarkTimeSeriesPoint, PortfolioAndRotationResult } from '@/lib/rotationEngine';
@@ -54,13 +54,10 @@ import {
   filterSeriesByTimeframe,
   type ChartTimeframe,
 } from '@/lib/portfolioAnalytics';
-import { evaluateDefiBrain } from '@/lib/defiBrain';
-import { DefiBrainCard } from '@/components/advisor/DefiBrainCard';
 import { formatBtc, formatPct, formatPriceUsd, formatUsd } from '@/components/advisor/formatters';
-import { NetworkBadge } from '@/components/advisor/TerminalPrimitives';
+import { CopyPill, formatDotDecimal, NetworkBadge } from '@/components/advisor/TerminalPrimitives';
 
 interface Props {
-  systemState: SystemState;
   market: MarketCache | null;
   cycle: CycleEvaluationResult;
   portfolio: PortfolioAndRotationResult;
@@ -69,7 +66,6 @@ interface Props {
   leverage: DefiSaverLeverageResult;
   transactions: AdvisorTransaction[];
   activeDcaSymbols: AdvisorSymbol[];
-  compoundUsdcBorrowApy: number | null;
   benchmarkSeries: BenchmarkTimeSeriesPoint[];
   netWorthVsInvestedSeries: NetWorthVsInvestedPoint[];
   btcPriceUsd: number;
@@ -102,7 +98,6 @@ function formatQtyCompact(symbol: string, qty: number): string {
 }
 
 export function PortfolioScreen({
-  systemState,
   market,
   cycle,
   portfolio,
@@ -111,7 +106,6 @@ export function PortfolioScreen({
   leverage,
   transactions,
   activeDcaSymbols,
-  compoundUsdcBorrowApy,
   benchmarkSeries,
   netWorthVsInvestedSeries,
   btcPriceUsd,
@@ -178,38 +172,53 @@ export function PortfolioScreen({
     [transactions, market, portfolio, activeDcaSymbols],
   );
 
-  const defiBrain = useMemo(
-    () =>
-      evaluateDefiBrain({
-        btcPriceUsd,
-        btc200dSma: market?.btc_200d_sma ?? market?.payload?.assets?.BTC?.sma_200 ?? null,
-        coldStorageBtc: systemState.cold_storage_btc,
-        defiCollateralWbtc: systemState.defi_collateral_wbtc,
-        defiDebtUsdc: systemState.defi_debt_usdc,
-        aaveUsdcBorrowApy: market?.aave_usdc_borrow_apy ?? null,
-        compoundUsdcBorrowApy,
-        sBtc: cycle.sBtc,
-        fearGreedIndex: market?.fear_greed_index ?? null,
-        athPriceUsd: market?.btc_ath_usd ?? systemState.ath_price_usd ?? null,
-      }),
-    [
-      btcPriceUsd,
-      market?.btc_200d_sma,
-      market?.payload?.assets?.BTC?.sma_200,
-      market?.aave_usdc_borrow_apy,
-      market?.fear_greed_index,
-      market?.btc_ath_usd,
-      systemState.cold_storage_btc,
-      systemState.defi_collateral_wbtc,
-      systemState.defi_debt_usdc,
-      systemState.ath_price_usd,
-      compoundUsdcBorrowApy,
-      cycle.sBtc,
-    ],
-  );
-
   const alphaPositive = benchmark.alphaBtc >= 0;
   const liveDefiSaver = walletDrift.latestDefiSaver;
+
+  // Compact DeFi Saver & Páka (Arbitrum One) live telemetry derived strictly from synced wallet / leverage engine
+  const defiWbtcCollateral =
+    liveDefiSaver && liveDefiSaver.aave_wbtc_collateral > 0
+      ? liveDefiSaver.aave_wbtc_collateral
+      : leverage.equity.defiCollateralWbtc;
+  const defiWbtcUsd = defiWbtcCollateral * btcPriceUsd;
+  const defiDebtUsdc =
+    liveDefiSaver && (liveDefiSaver.aave_usdc_debt > 0 || liveDefiSaver.aave_wbtc_collateral > 0)
+      ? liveDefiSaver.aave_usdc_debt
+      : leverage.equity.defiDebtUsdc;
+  const defiLtvPct =
+    liveDefiSaver && liveDefiSaver.aave_ltv_pct > 0
+      ? liveDefiSaver.aave_ltv_pct
+      : leverage.currentLtvPct;
+  const defiRatioPct =
+    defiLtvPct > 0 ? (100 / defiLtvPct) * 100 : leverage.currentRatioPct;
+  const defiHealthFactor =
+    liveDefiSaver && liveDefiSaver.aave_health_factor !== null
+      ? liveDefiSaver.aave_health_factor
+      : leverage.currentHealthFactor;
+  const defiBorrowApy = leverage.aaveUsdcBorrowApy;
+  const defiHighApy = defiBorrowApy !== null && defiBorrowApy > 10;
+
+  const isRepayRecommended =
+    leverage.rebalance.action === 'REPAY_FULL' ||
+    leverage.rebalance.action === 'REPAY_PARTIAL' ||
+    (leverage.targetLtvPct > 0 && defiLtvPct > leverage.targetLtvPct);
+  const supplyWbtcCopyVal =
+    leverage.rebalance.estimatedWbtcDelta > 0
+      ? leverage.rebalance.estimatedWbtcDelta
+      : defiWbtcCollateral;
+  const actionUsdcCopyVal =
+    leverage.rebalance.actionUsdc > 0
+      ? leverage.rebalance.actionUsdc
+      : isRepayRecommended
+        ? Math.max(0, defiDebtUsdc - defiWbtcUsd * (leverage.targetLtvPct / 100))
+        : 0;
+  const ltvGaugePct = Math.min(100, Math.max(0, (defiLtvPct / 50) * 100));
+  const ltvGaugeTone =
+    defiLtvPct >= 33
+      ? 'bg-rose-500'
+      : defiLtvPct >= 25
+        ? 'bg-amber-400'
+        : 'bg-emerald-500';
 
   return (
     <div className="space-y-4">
@@ -718,17 +727,176 @@ export function PortfolioScreen({
         </section>
       </div>
 
-      {/* BENTO ROW 3: 4-LAYER DEFI MOZOG (ARBITRUM ONE ONLY) */}
-      <DefiBrainCard
-        brain={defiBrain}
-        leverage={leverage}
-        btcPriceUsd={btcPriceUsd}
-        liveDefiSaver={liveDefiSaver}
-        defiSaverWarningSk={stress.defiSaverWarningActive ? stress.defiSaverWarningSk : null}
-        busyKey={busyKey}
-        onApplyLiveDefiSaver={() => runBusy('apply_live_defisaver', onApplyLiveDefiSaver)}
-        onOpenAaveModal={onOpenAaveModal}
-      />
+      {/* BENTO ROW 3: COMPACT DEFI SAVER & PÁKA (ARBITRUM ONE) */}
+      <section
+        data-testid="defi-saver-simple-card"
+        className="obsidian-card p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0">
+            <Landmark className="w-4 h-4 text-sky-400 shrink-0" />
+            <h2 className="text-sm font-medium text-zinc-100">
+              DeFi Saver &amp; Páka (Arbitrum One)
+            </h2>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <NetworkBadge network="ARBITRUM" />
+            <button
+              type="button"
+              onClick={() =>
+                onOpenAaveModal({
+                  action: isRepayRecommended ? 'REPAY' : 'BOOST',
+                  defaultUsdc: Number(actionUsdcCopyVal.toFixed(2)),
+                  defaultWbtc: Number(supplyWbtcCopyVal.toFixed(6)),
+                  btcPriceUsd,
+                })
+              }
+              className="px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] font-medium text-zinc-200 transition"
+            >
+              Zapísať akciu
+            </button>
+          </div>
+        </div>
+
+        {/* 1. Compact 2x2 Telemetry Grid */}
+        <div
+          data-testid="defi-saver-telemetry-grid"
+          className="grid grid-cols-2 gap-2.5"
+        >
+          <div className="obsidian-tile p-3 space-y-0.5 min-w-0">
+            <p className="obsidian-kicker text-amber-400/90">Kolaterál (WBTC)</p>
+            <p className="text-sm sm:text-base font-bold text-white data-value truncate">
+              {formatDotDecimal(defiWbtcCollateral, 6)} WBTC
+            </p>
+            <p className="text-[11px] text-zinc-400 data-value">
+              {formatUsd(defiWbtcUsd, 0)}
+            </p>
+          </div>
+
+          <div className="obsidian-tile p-3 space-y-0.5 min-w-0">
+            <p className="obsidian-kicker text-rose-400/90">Dlh (USDC)</p>
+            <p className="text-sm sm:text-base font-bold text-white data-value truncate">
+              {formatUsd(defiDebtUsdc, 2)}
+            </p>
+            <p className="text-[11px] text-zinc-400 truncate">
+              {liveDefiSaver ? 'Živý DeFi Saver stav' : 'Podľa denníka'}
+            </p>
+          </div>
+
+          <div
+            data-testid="ltv-health-gauge"
+            className="obsidian-tile p-3 space-y-1.5 min-w-0"
+          >
+            <div className="flex items-center justify-between gap-1">
+              <p className="obsidian-kicker truncate">Aktuálne LTV / Ratio</p>
+              <span className="text-[10px] font-semibold text-zinc-300 data-value shrink-0">
+                HF {defiHealthFactor !== null ? defiHealthFactor.toFixed(2) : '∞'}
+              </span>
+            </div>
+            <div className="flex items-baseline justify-between gap-1 flex-wrap">
+              <span className="text-sm sm:text-base font-bold text-white data-value">
+                {defiLtvPct.toFixed(1)} %
+              </span>
+              <span className="text-[10px] text-zinc-400 data-value">
+                {defiRatioPct !== null ? `${defiRatioPct.toFixed(0)} %` : '∞'}
+              </span>
+            </div>
+            <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden border border-white/[0.06]">
+              <div
+                className={`h-full rounded-full transition-all ${ltvGaugeTone}`}
+                style={{ width: `${ltvGaugePct}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="obsidian-tile p-3 space-y-1 min-w-0">
+            <div className="flex items-center justify-between gap-1 flex-wrap">
+              <p className="obsidian-kicker truncate">Aave V3 Borrow APY</p>
+              <span
+                className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-full border shrink-0 ${
+                  defiHighApy
+                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                    : 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
+                }`}
+              >
+                {defiHighApy ? '> 10 %' : '≤ 10 %'}
+              </span>
+            </div>
+            <p
+              className={`text-sm sm:text-base font-bold data-value ${
+                defiHighApy ? 'text-rose-300' : 'text-emerald-300'
+              }`}
+            >
+              {defiBorrowApy !== null ? `${defiBorrowApy.toFixed(2)} %` : 'N/A'}
+            </p>
+            <p className="text-[10px] text-zinc-400 truncate">
+              Arbitrum One · USDC
+            </p>
+          </div>
+        </div>
+
+        {/* 2. Simple Action Row (1-Click Dot-Decimal Copy + Apply Live DeFi Saver Data) */}
+        <div
+          data-testid="defi-saver-actions"
+          className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+        >
+          <div className="rounded-xl bg-[#111620] border border-white/[0.07] p-3 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[10px] uppercase tracking-wider text-zinc-400">Supply WBTC</p>
+              <p className="text-sm font-semibold text-white data-value truncate">
+                {formatDotDecimal(supplyWbtcCopyVal, 6)} WBTC
+              </p>
+            </div>
+            <CopyPill
+              size="sm"
+              label="Kopírovať"
+              valueToCopy={formatDotDecimal(supplyWbtcCopyVal, 6)}
+              ariaLabel="Kopírovať Supply WBTC"
+            />
+          </div>
+
+          <div className="rounded-xl bg-[#111620] border border-white/[0.07] p-3 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[10px] uppercase tracking-wider text-zinc-400">
+                {isRepayRecommended ? 'Repay USDC' : 'Borrow / Boost USDC'}
+              </p>
+              <p className="text-sm font-semibold text-white data-value truncate">
+                {formatDotDecimal(actionUsdcCopyVal, 2)} USDC
+              </p>
+            </div>
+            <CopyPill
+              size="sm"
+              label="Kopírovať"
+              valueToCopy={formatDotDecimal(actionUsdcCopyVal, 2)}
+              ariaLabel={isRepayRecommended ? 'Kopírovať Repay USDC' : 'Kopírovať Borrow / Boost USDC'}
+            />
+          </div>
+        </div>
+
+        {liveDefiSaver && (
+          <div
+            data-testid="live-defi-saver-sync"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl bg-sky-500/[0.07] border border-sky-500/25 px-3 py-2.5"
+          >
+            <p className="text-[11px] text-sky-200/90">
+              Synchronizovaná read-only peňaženka <strong>DEFI_SAVER_ARBITRUM</strong> ({formatDotDecimal(liveDefiSaver.aave_wbtc_collateral, 6)} WBTC · {formatUsd(liveDefiSaver.aave_usdc_debt, 2)} dlh).
+            </p>
+            <button
+              type="button"
+              disabled={busyKey === 'apply_live_defisaver'}
+              onClick={() => void runBusy('apply_live_defisaver', onApplyLiveDefiSaver)}
+              className="shrink-0 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-sky-200 text-xs font-semibold disabled:opacity-50 transition"
+            >
+              {busyKey === 'apply_live_defisaver' ? 'Aplikujem…' : 'Použiť živé DeFi Saver dáta'}
+            </button>
+          </div>
+        )}
+
+        {/* 3. Clean Single-Line Footer Note */}
+        <p className="text-[11px] text-zinc-400 pt-1 border-t border-white/[0.06]">
+          On-chain automatizácia DeFi Saver (Auto-Repay 175 % → 210 % · Auto-Boost 400 % → 350 %).
+        </p>
+      </section>
 
       {/* BENTO ROW 4: CORE BTC 67/33 CUSTODY & STRESS-TEST TABLE */}
       <section className="obsidian-card p-4 sm:p-5 space-y-4">

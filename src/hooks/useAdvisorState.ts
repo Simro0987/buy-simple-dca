@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { evaluateLimitAutoFills } from '@/lib/limitAutoFill';
-import { fetchCompoundV3ArbitrumBorrowApy } from '@/lib/defiBrain';
 import { useAuth } from '@/hooks/useAuth';
 import {
   ALL_DCA_ASSETS,
@@ -170,14 +169,10 @@ export function useAdvisorState() {
     ),
   );
   const [loadingNewsRadar, setLoadingNewsRadar] = useState(false);
-  const [compoundUsdcBorrowApy, setCompoundUsdcBorrowApy] = useState<number | null>(null);
 
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
-    void fetchCompoundV3ArbitrumBorrowApy().then((apy) => {
-      if (mountedRef.current && apy !== null) setCompoundUsdcBorrowApy(apy);
-    });
     return () => {
       mountedRef.current = false;
     };
@@ -1656,7 +1651,6 @@ export function useAdvisorState() {
     testingTelegram,
     telegramStatusMsg,
     activeDcaSymbols,
-    compoundUsdcBorrowApy,
     expiredOpenLimitsCount,
     benchmarkTimeSeries,
     netWorthVsInvestedSeries,
