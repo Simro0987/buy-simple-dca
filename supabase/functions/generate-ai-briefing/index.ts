@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { corsHeaders, resolveAuthContext } from '../_shared/cron-auth.ts';
+import { loadDecryptedUserSecrets } from '../_shared/crypto-vault.ts';
 
 interface SanitizedHeadline {
   title: string;
@@ -302,12 +303,46 @@ Deno.serve(async (req) => {
     const sanitizedHeadlines = collectAndSanitizeHeadlines(allRaw, activeSymbols);
     const macroShield = evaluateMacroShield(sanitizedHeadlines);
 
-    // 3. Check LLM credentials (graceful degradation WITHOUT consuming quota when unconfigured)
-    const aiApiKey = Deno.env.get('AI_API_KEY') ?? '';
-    const aiBaseUrl = (
-      Deno.env.get('AI_BASE_URL') || 'https://generativelanguage.googleapis.com/v1beta/openai'
-    ).replace(/\/$/, '');
-    const aiModel = Deno.env.get('AI_MODEL') || 'gemini-2.5-flash';
+    // 3. Check LLM credentials from encrypted user_secrets (Dual AI: Open-Source vs Gemini) -> fallback to env
+    const userSecrets = admin ? await loadDecryptedUserSecrets(admin, auth.userId) : {};
+    const activeProvider = userSecrets.AI_ACTIVE_PROVIDER === 'GEMINI' ? 'GEMINI' : 'OPEN_SOURCE';
+    const openSourcePreset = userSecrets.AI_OPENSOURCE_PRESET || 'openrouter_llama';
+
+    let aiApiKey = '';
+    let aiBaseUrl = 'https://generativelanguage.googleapis.com/v1beta/openai';
+    let aiModel = 'gemini-2.5-flash';
+
+    if (activeProvider === 'GEMINI' && userSecrets.AI_GEMINI_API_KEY) {
+      aiApiKey = userSecrets.AI_GEMINI_API_KEY;
+      aiBaseUrl = 'https://generativelanguage.googleapis.com/v1beta/openai';
+      aiModel = 'gemini-2.5-flash';
+    } else if (activeProvider === 'OPEN_SOURCE') {
+      if (openSourcePreset === 'groq_llama' && userSecrets.AI_GROQ_API_KEY) {
+        aiApiKey = userSecrets.AI_GROQ_API_KEY;
+        aiBaseUrl = 'https://api.groq.com/openai/v1';
+        aiModel = 'llama-3.3-70b-versatile';
+      } else if (userSecrets.AI_OPENROUTER_API_KEY) {
+        aiApiKey = userSecrets.AI_OPENROUTER_API_KEY;
+        aiBaseUrl = 'https://openrouter.ai/api/v1';
+        aiModel =
+          openSourcePreset === 'openrouter_deepseek'
+            ? 'deepseek/deepseek-r1:free'
+            : 'meta-llama/llama-3.3-70b-instruct:free';
+      } else if (userSecrets.AI_GROQ_API_KEY) {
+        aiApiKey = userSecrets.AI_GROQ_API_KEY;
+        aiBaseUrl = 'https://api.groq.com/openai/v1';
+        aiModel = 'llama-3.3-70b-versatile';
+      }
+    }
+
+    // Fallback to server-level env if user hasn't stored personal keys yet
+    if (!aiApiKey) {
+      aiApiKey = Deno.env.get('AI_API_KEY') ?? '';
+      aiBaseUrl = (
+        Deno.env.get('AI_BASE_URL') || 'https://generativelanguage.googleapis.com/v1beta/openai'
+      ).replace(/\/$/, '');
+      aiModel = Deno.env.get('AI_MODEL') || 'gemini-2.5-flash';
+    }
 
     if (!aiApiKey) {
       return new Response(

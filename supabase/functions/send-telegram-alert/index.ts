@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
-import { corsHeaders } from '../_shared/cron-auth.ts';
+import { corsHeaders, resolveAuthContext } from '../_shared/cron-auth.ts';
+import { loadDecryptedUserSecrets } from '../_shared/crypto-vault.ts';
 
 interface AlertCandidate {
   alertKey: string;
@@ -53,8 +54,23 @@ Deno.serve(async (req) => {
       }
     }
 
-    const botToken = Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '';
-    const chatId = Deno.env.get('TELEGRAM_CHAT_ID') ?? '';
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const admin = supabaseUrl && serviceRoleKey ? createClient(supabaseUrl, serviceRoleKey) : null;
+
+    // Prefer user's encrypted Vault Telegram credentials when invoked by authenticated user
+    let botToken = Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '';
+    let chatId = Deno.env.get('TELEGRAM_CHAT_ID') ?? '';
+    if (admin) {
+      const auth = await resolveAuthContext(req);
+      if (auth.isAuthorized && auth.userId) {
+        const userSecrets = await loadDecryptedUserSecrets(admin, auth.userId);
+        if (userSecrets.TELEGRAM_BOT_TOKEN && userSecrets.TELEGRAM_CHAT_ID) {
+          botToken = userSecrets.TELEGRAM_BOT_TOKEN;
+          chatId = userSecrets.TELEGRAM_CHAT_ID;
+        }
+      }
+    }
 
     if (!botToken || !chatId) {
       return new Response(
@@ -62,16 +78,12 @@ Deno.serve(async (req) => {
           configured: false,
           status: 'NOT_CONFIGURED',
           message_sk:
-            'Telegram nie je nakonfigurovaný — pridaj TELEGRAM_BOT_TOKEN a TELEGRAM_CHAT_ID do Supabase Secrets.',
+            'Telegram nie je nakonfigurovaný — ulož TELEGRAM_BOT_TOKEN a TELEGRAM_CHAT_ID v Nastaveniach -> Bezpečnosť & API kľúče (alebo Supabase Secrets).',
           sent_count: 0,
         }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }
-
-    const supabaseUrl = Deno.env.get('SUPABASE_URL');
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-    const admin = supabaseUrl && serviceRoleKey ? createClient(supabaseUrl, serviceRoleKey) : null;
 
     if (mode === 'TEST') {
       const testText =

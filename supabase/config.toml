@@ -36,4 +36,13 @@ verify_jwt = false
 [functions.generate-ai-briefing]
 verify_jwt = true
 
+[functions.manage-user-secrets]
+verify_jwt = true
+
+[functions.sync-wallets-readonly]
+verify_jwt = true
+
+[functions.fetch-news-radar]
+verify_jwt = false
+
 
