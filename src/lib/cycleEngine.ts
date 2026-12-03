@@ -354,3 +354,410 @@ export function getWarChestMode(
     }
   }
 }
+
+// ============================================================================
+// BTC ACCUMULATION & CYCLE ADVISOR — DETERMINISTIC CYCLE ENGINE (PROMPT 2)
+// ============================================================================
+
+import type {
+  CycleMarketPhase,
+  HysteresisFlags,
+  MarketCache,
+  SystemState,
+} from '@/lib/advisorAssets';
+
+export type SBtcZoneId =
+  | 'EXTREME_BOTTOM'   // < 15
+  | 'DEEP_VALUE'       // 15 - 25
+  | 'ACCUMULATION'     // 25 - 40
+  | 'NEUTRAL_HOLD'     // 40 - 65
+  | 'DELEVERAGE_WARN'  // 65 - 78
+  | 'DRIP_OUT_1'       // 78 - 86
+  | 'DRIP_OUT_2'       // 86 - 94
+  | 'EUPHORIA_PEAK';   // > 94
+
+export interface SBtcZoneSpec {
+  id: SBtcZoneId;
+  min: number;
+  max: number;
+  rangeLabel: string;
+  titleSk: string;
+  instructionSk: string;
+  aaveLeverageGuidanceSk: string;
+  baseVaultDripPct: number;
+  tone: 'emerald' | 'teal' | 'sky' | 'slate' | 'amber' | 'orange' | 'red';
+}
+
+export const S_BTC_ZONES: readonly SBtcZoneSpec[] = [
+  {
+    id: 'EXTREME_BOTTOM',
+    min: 0,
+    max: 15,
+    rangeLabel: '< 15',
+    titleSk: 'Extrémne dno',
+    instructionSk: 'Agresívna akumulácia BTC: nasadzuj rezervu (Deep Boost), čerpaj +8 % z Bear-munície do WBTC a zapni 1.4× páku na Aave V3.',
+    aaveLeverageGuidanceSk: 'Zapnúť 1.4× páku na Aave V3 (Arbitrum WBTC / USDC) s DeFi Saver ochranou.',
+    baseVaultDripPct: 8.0,
+    tone: 'emerald',
+  },
+  {
+    id: 'DEEP_VALUE',
+    min: 15,
+    max: 25,
+    rangeLabel: '15 – 25',
+    titleSk: 'Hlboká hodnota',
+    instructionSk: 'Silná nákupná zóna: aktivuj Deep Boost z rezervy a presúvaj +5 % z Bear-munície (80 % WBTC / 20 % Satelity).',
+    aaveLeverageGuidanceSk: 'Držať miernu páku max. 1.4× alebo čakať na potvrdenie dna pod S_BTC 15.',
+    baseVaultDripPct: 5.0,
+    tone: 'emerald',
+  },
+  {
+    id: 'ACCUMULATION',
+    min: 25,
+    max: 40,
+    rangeLabel: '25 – 40',
+    titleSk: 'Akumulácia',
+    instructionSk: 'Štandardné 100 % týždenné DCA doplnené o postupný prítok +2.5 % týždenne z Bear-munície do WBTC.',
+    aaveLeverageGuidanceSk: 'Bez zmeny páky — udržiavaj bezpečný Health Factor nad 2.0.',
+    baseVaultDripPct: 2.5,
+    tone: 'teal',
+  },
+  {
+    id: 'NEUTRAL_HOLD',
+    min: 40,
+    max: 65,
+    rangeLabel: '40 – 65',
+    titleSk: 'Neutrálna zóna',
+    instructionSk: 'Pokračuj v 100 % týždennom DCA bez zásahu do Trezoru; nechaj pozície pracovať v trende.',
+    aaveLeverageGuidanceSk: 'Držať existujúcu pozíciu bez navyšovania dlhu.',
+    baseVaultDripPct: 0,
+    tone: 'sky',
+  },
+  {
+    id: 'DELEVERAGE_WARN',
+    min: 65,
+    max: 78,
+    rangeLabel: '65 – 78',
+    titleSk: 'Prehriatie — príprava na výstup',
+    instructionSk: 'Zapni Brzdu DCA (25–50 % do cash rezervy) a stiahni páku na DeFi Saveri z 1.4× na 1.0×.',
+    aaveLeverageGuidanceSk: 'Stiahnuť páku na DeFi Saveri z 1.4× na 1.0×',
+    baseVaultDripPct: 0,
+    tone: 'amber',
+  },
+  {
+    id: 'DRIP_OUT_1',
+    min: 78,
+    max: 86,
+    rangeLabel: '78 – 86',
+    titleSk: 'Distribúcia I',
+    instructionSk: 'Začni systematický odliv -2.0 % týždenne z ARB WBTC do sUSDS (65 %) a čakajúceho Solana bridge (35 %).',
+    aaveLeverageGuidanceSk: 'Páka musí byť 1.0× (žiadny nový dlh).',
+    baseVaultDripPct: -2.0,
+    tone: 'orange',
+  },
+  {
+    id: 'DRIP_OUT_2',
+    min: 86,
+    max: 94,
+    rangeLabel: '86 – 94',
+    titleSk: 'Distribúcia II',
+    instructionSk: 'Zrýchlený odliv -4.0 % týždenne z ARB WBTC do 80/20 Trezoru ziskov; nové DCA ide cez Brzdu do sUSDS.',
+    aaveLeverageGuidanceSk: 'Páka 1.0× — chráň zisky v sUSDS a 20 % trvalom majetku.',
+    baseVaultDripPct: -4.0,
+    tone: 'orange',
+  },
+  {
+    id: 'EUPHORIA_PEAK',
+    min: 94,
+    max: 100.01,
+    rangeLabel: '> 94',
+    titleSk: 'Eufória / Vrchol cyklu',
+    instructionSk: 'Maximálny odliv -6.0 % týždenne z ARB WBTC do Trezoru (67 % Cold Storage sa nikdy nepredáva).',
+    aaveLeverageGuidanceSk: 'Nulový dlh — maximálna obrana kapitálu.',
+    baseVaultDripPct: -6.0,
+    tone: 'red',
+  },
+] as const;
+
+export const EWMA_ALPHA = 0.45;
+export const HYSTERESIS_MA_BAND = 0.02;
+export const HYSTERESIS_S_BTC_POINTS = 3;
+
+export interface CycleEvaluationResult {
+  phase: CycleMarketPhase;
+  phaseLabelSk: string;
+  weeksSincePivot: number;
+  expectedPhaseWeeks: number;
+  ewmaBearWeeks: number;
+  ewmaBullWeeks: number;
+  drawdownFromAthPct: number;
+  sBtc: number;
+  pValuation: number;
+  pMomentum: number;
+  pTime: number;
+  zone: SBtcZoneSpec;
+  noSellLock: boolean;
+  noSellLockReasonSk: string | null;
+  above50dEma: boolean;
+  above200wSma: boolean;
+  btcFloorActive: boolean;
+  nextHysteresisFlags: HysteresisFlags;
+  statePatch: Partial<SystemState> | null;
+}
+
+export function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+export function computePercentileRank(series: number[], current: number): number {
+  if (!series || series.length === 0) return 50;
+  let count = 0;
+  for (const v of series) {
+    if (v <= current) count++;
+  }
+  return clamp((count / series.length) * 100, 0, 100);
+}
+
+export function updateEwmaDuration(previousEwma: number, observedWeeks: number, alpha = EWMA_ALPHA): number {
+  const safeObserved = Math.max(4, observedWeeks);
+  return Number((alpha * safeObserved + (1 - alpha) * previousEwma).toFixed(2));
+}
+
+export function applyMaHysteresis(
+  price: number,
+  ma: number,
+  previousAbove?: boolean,
+  band = HYSTERESIS_MA_BAND,
+): boolean {
+  if (!Number.isFinite(price) || !Number.isFinite(ma) || ma <= 0) {
+    return previousAbove ?? false;
+  }
+  if (previousAbove === true) {
+    return price >= ma * (1 - band);
+  }
+  if (previousAbove === false) {
+    return price > ma * (1 + band);
+  }
+  return price >= ma;
+}
+
+export function applyBtcFloorHysteresis(coreBtcSharePct: number, previousActive?: boolean): boolean {
+  if (previousActive === true) {
+    return coreBtcSharePct < 52;
+  }
+  return coreBtcSharePct < 50;
+}
+
+function findRawZone(sBtc: number): SBtcZoneSpec {
+  for (const z of S_BTC_ZONES) {
+    if (sBtc >= z.min && sBtc < z.max) return z;
+  }
+  return S_BTC_ZONES[S_BTC_ZONES.length - 1];
+}
+
+export function resolveZoneWithHysteresis(
+  sBtc: number,
+  previousZoneId?: string,
+  overshoot = HYSTERESIS_S_BTC_POINTS,
+): SBtcZoneSpec {
+  const raw = findRawZone(sBtc);
+  if (!previousZoneId) return raw;
+  const prev = S_BTC_ZONES.find((z) => z.id === previousZoneId);
+  if (!prev || prev.id === raw.id) return raw;
+
+  if (sBtc >= prev.max) {
+    if (sBtc >= prev.max + overshoot) return raw;
+    return prev;
+  }
+  if (sBtc < prev.min) {
+    if (sBtc <= prev.min - overshoot) return raw;
+    return prev;
+  }
+  return prev;
+}
+
+export function weeksBetween(startDateIso: string | null | undefined, now: Date): number {
+  if (!startDateIso) return 0;
+  const start = new Date(startDateIso);
+  if (Number.isNaN(start.getTime())) return 0;
+  const diffMs = Math.max(0, now.getTime() - start.getTime());
+  return Number((diffMs / (7 * 86400 * 1000)).toFixed(1));
+}
+
+export function isUsEquityMarketOpen(now = new Date()): boolean {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const weekday = parts.find((p) => p.type === 'weekday')?.value ?? '';
+    const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+    const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+    if (weekday === 'Sat' || weekday === 'Sun') return false;
+    const totalMinutes = hour * 60 + minute;
+    return totalMinutes >= 9 * 60 + 30 && totalMinutes < 16 * 60;
+  } catch {
+    return false;
+  }
+}
+
+export function evaluateBtcCycle(
+  state: SystemState,
+  market: MarketCache | null,
+  coreBtcSharePct: number,
+  now = new Date(),
+): CycleEvaluationResult {
+  const btcPrice = market?.btc_price_usd ?? 0;
+  const sma200w = market?.btc_200w_sma ?? 0;
+  const sma50w = market?.btc_50w_sma ?? 0;
+  const sma200d = market?.btc_200d_sma ?? 0;
+  const ema50d = market?.btc_50d_ema ?? 0;
+  const weeklyRsi = market?.btc_weekly_rsi ?? 50;
+
+  let phase: CycleMarketPhase = state.cycle_phase;
+  let ewmaBearWeeks = state.ewma_bear_weeks || 54.7;
+  let ewmaBullWeeks = state.ewma_bull_weeks || 151.4;
+  let lastAthPrice = state.last_ath_price || 126198;
+  let lastAthDate = state.last_ath_date || '2025-10-06';
+  let lastLowPrice = state.last_low_price;
+  let lastLowDate = state.last_low_date;
+  const statePatch: Partial<SystemState> = {};
+  const todayIso = now.toISOString().slice(0, 10);
+
+  const drawdownFromAthPct =
+    lastAthPrice > 0 && btcPrice > 0
+      ? Math.max(0, ((lastAthPrice - btcPrice) / lastAthPrice) * 100)
+      : 0;
+
+  if (btcPrice > 0) {
+    if (phase === 'BULL_MARKET') {
+      if (btcPrice > lastAthPrice) {
+        lastAthPrice = btcPrice;
+        lastAthDate = todayIso;
+        statePatch.last_ath_price = lastAthPrice;
+        statePatch.last_ath_date = lastAthDate;
+      }
+      const deepDrop = drawdownFromAthPct >= 35;
+      const belowTrend = sma50w > 0 && sma200d > 0 && btcPrice < sma50w && btcPrice < sma200d;
+      if (deepDrop || belowTrend) {
+        if (lastLowDate) {
+          ewmaBullWeeks = updateEwmaDuration(ewmaBullWeeks, weeksBetween(lastLowDate, now));
+          statePatch.ewma_bull_weeks = ewmaBullWeeks;
+        }
+        phase = 'BEAR_MARKET';
+        statePatch.cycle_phase = phase;
+        lastLowPrice = btcPrice;
+        lastLowDate = todayIso;
+        statePatch.last_low_price = lastLowPrice;
+        statePatch.last_low_date = lastLowDate;
+      }
+    } else {
+      if (lastLowPrice === null || btcPrice < lastLowPrice) {
+        lastLowPrice = btcPrice;
+        lastLowDate = todayIso;
+        statePatch.last_low_price = lastLowPrice;
+        statePatch.last_low_date = lastLowDate;
+      }
+      const newAth = btcPrice > lastAthPrice;
+      const rebound60 =
+        lastLowPrice !== null &&
+        lastLowPrice > 0 &&
+        btcPrice >= lastLowPrice * 1.6 &&
+        sma200d > 0 &&
+        sma50w > 0 &&
+        btcPrice > sma200d &&
+        btcPrice > sma50w;
+
+      if (newAth || rebound60) {
+        ewmaBearWeeks = updateEwmaDuration(ewmaBearWeeks, weeksBetween(lastAthDate, now));
+        statePatch.ewma_bear_weeks = ewmaBearWeeks;
+        phase = 'BULL_MARKET';
+        statePatch.cycle_phase = phase;
+        if (newAth) {
+          lastAthPrice = btcPrice;
+          lastAthDate = todayIso;
+          statePatch.last_ath_price = lastAthPrice;
+          statePatch.last_ath_date = lastAthDate;
+        }
+      }
+    }
+  }
+
+  const pivotDate = phase === 'BEAR_MARKET' ? lastAthDate : (lastLowDate ?? lastAthDate);
+  const weeksSincePivot = weeksBetween(pivotDate, now);
+  const expectedPhaseWeeks = phase === 'BEAR_MARKET' ? ewmaBearWeeks : ewmaBullWeeks;
+
+  const currentRatio200w = sma200w > 0 && btcPrice > 0 ? btcPrice / sma200w : 1.5;
+  const ratioSeries = market?.payload?.btc_ratio_200w_series ?? [];
+  const pValuation =
+    ratioSeries.length >= 20
+      ? computePercentileRank(ratioSeries, currentRatio200w)
+      : clamp(((currentRatio200w - 0.8) / (3.8 - 0.8)) * 100, 0, 100);
+
+  const rsiSeries = market?.payload?.btc_rsi_4y_series ?? [];
+  const pMomentum =
+    rsiSeries.length >= 20
+      ? computePercentileRank(rsiSeries, weeklyRsi)
+      : clamp(((weeklyRsi - 25) / (85 - 25)) * 100, 0, 100);
+
+  const progress = expectedPhaseWeeks > 0 ? weeksSincePivot / expectedPhaseWeeks : 0;
+  const pTime =
+    phase === 'BEAR_MARKET'
+      ? clamp(50 * (1 - progress), 0, 50)
+      : clamp(20 + 80 * progress, 20, 100);
+
+  const sBtc = Number(clamp(0.55 * pValuation + 0.35 * pMomentum + 0.1 * pTime, 0, 100).toFixed(1));
+
+  const prevFlags = state.hysteresis_flags ?? {};
+  const above50dEma = applyMaHysteresis(btcPrice, ema50d, prevFlags.above_50d_ema);
+  const above200wSma = applyMaHysteresis(btcPrice, sma200w, prevFlags.above_200w_sma);
+  const btcFloorActive = applyBtcFloorHysteresis(coreBtcSharePct, prevFlags.btc_floor_active);
+  const zone = resolveZoneWithHysteresis(sBtc, prevFlags.last_s_btc_zone_id);
+
+  const nextHysteresisFlags: HysteresisFlags = {
+    above_50d_ema: above50dEma,
+    above_200w_sma: above200wSma,
+    btc_floor_active: btcFloorActive,
+    last_s_btc_zone_id: zone.id,
+  };
+
+  if (
+    prevFlags.above_50d_ema !== nextHysteresisFlags.above_50d_ema ||
+    prevFlags.above_200w_sma !== nextHysteresisFlags.above_200w_sma ||
+    prevFlags.btc_floor_active !== nextHysteresisFlags.btc_floor_active ||
+    prevFlags.last_s_btc_zone_id !== nextHysteresisFlags.last_s_btc_zone_id
+  ) {
+    statePatch.hysteresis_flags = nextHysteresisFlags;
+  }
+
+  const noSellLock = phase === 'BEAR_MARKET' && sBtc < 45 && drawdownFromAthPct > 35;
+  const noSellLockReasonSk = noSellLock
+    ? `NO_SELL_LOCK aktívny (Bear market · S_BTC ${sBtc.toFixed(1)} < 45 · pokles -${drawdownFromAthPct.toFixed(1)} % z ATH) — akýkoľvek predaj alebo odliv BTC je zablokovaný.`
+    : null;
+
+  return {
+    phase,
+    phaseLabelSk: phase === 'BEAR_MARKET' ? 'Bear Market' : 'Bull Market',
+    weeksSincePivot,
+    expectedPhaseWeeks: Number(expectedPhaseWeeks.toFixed(1)),
+    ewmaBearWeeks: Number(ewmaBearWeeks.toFixed(1)),
+    ewmaBullWeeks: Number(ewmaBullWeeks.toFixed(1)),
+    drawdownFromAthPct: Number(drawdownFromAthPct.toFixed(1)),
+    sBtc,
+    pValuation: Number(pValuation.toFixed(1)),
+    pMomentum: Number(pMomentum.toFixed(1)),
+    pTime: Number(pTime.toFixed(1)),
+    zone,
+    noSellLock,
+    noSellLockReasonSk,
+    above50dEma,
+    above200wSma,
+    btcFloorActive,
+    nextHysteresisFlags,
+    statePatch: Object.keys(statePatch).length > 0 ? statePatch : null,
+  };
+}
+

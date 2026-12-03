@@ -23,3 +23,29 @@ verify_jwt = false
 
 [functions.btc-indicators]
 verify_jwt = false
+
+[functions.sync-market-data]
+verify_jwt = false
+
+[functions.run-security-sentinel]
+verify_jwt = false
+
+[functions.send-telegram-alert]
+verify_jwt = false
+
+[functions.generate-ai-briefing]
+verify_jwt = true
+
+[functions.manage-user-secrets]
+verify_jwt = true
+
+[functions.sync-wallets-readonly]
+verify_jwt = true
+
+[functions.fetch-news-radar]
+verify_jwt = false
+
+[functions.run-defai-shadow-cycle]
+verify_jwt = true
+
+

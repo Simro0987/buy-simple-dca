@@ -1,10 +1,10 @@
 {
-  "name": "Edge Trader Terminal · Sovereign BTC & Safe AI",
-  "short_name": "EdgeTrader",
-  "description": "100% Non-Custodial Crypto DCA, Safe{Wallet} AI Agents & BTC Accumulation Terminal",
+  "name": "BTC Accumulation & Cycle Advisor",
+  "short_name": "BTC Advisor",
+  "description": "Deterministický BTC Accumulation & Cycle Advisor — DCA, 80/20 Trezor, DeFi Saver páka, Exploit Sentinel a Read-Only AI Brífing.",
   "iconPath": "icon-512.png",
   "providedBy": {
-    "name": "Edge Trader Sovereign Stack",
+    "name": "BTC Cycle Advisor",
     "url": "https://buy-simple-dca.vercel.app"
   },
   "start_url": "/",
