@@ -45,4 +45,7 @@ verify_jwt = true
 [functions.fetch-news-radar]
 verify_jwt = false
 
+[functions.run-defai-shadow-cycle]
+verify_jwt = true
+
 

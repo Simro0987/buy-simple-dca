@@ -15,6 +15,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { useAdvisorState } from '@/hooks/useAdvisorState';
 import type { AdvisorSymbol, AdvisorTransaction } from '@/lib/advisorAssets';
 import { getMarketCacheTimestamp } from '@/lib/advisorMarketSync';
+import { BRIDGE_MIN_USD } from '@/defai/thresholds';
+import { DefaiSwarmDashboard } from '@/components/defai/DefaiSwarmDashboard';
 import { AdvisorSidebar, type WorkspaceTab } from '@/components/advisor/AdvisorSidebar';
 import { AdvisorScreen } from '@/components/advisor/AdvisorScreen';
 import { PortfolioScreen } from '@/components/advisor/PortfolioScreen';
@@ -34,7 +36,7 @@ const IsolatedAgentPage = lazy(() =>
 );
 
 export default function Index() {
-  const { signOut } = useAuth();
+  const { user, signOut } = useAuth();
   const advisor = useAdvisorState();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('advisor');
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
@@ -49,7 +51,7 @@ export default function Index() {
 
   const openLimitsCount = advisor.limitOrders.filter((l) => l.status === 'OPEN').length;
   const expiredLimitsCount = advisor.expiredOpenLimitsCount;
-  const bridgeReady = advisor.vault.solanaBridge.ready;
+  const bridgeReady = advisor.vault.solanaBridge.pendingUsd >= BRIDGE_MIN_USD;
   const marketTs = getMarketCacheTimestamp(advisor.marketCache);
   const marketAgeHours = marketTs !== null ? (Date.now() - marketTs) / 3600000 : Infinity;
   const dataFreshnessStatus: 'OK' | 'OLDER' | 'STALE' =
@@ -118,11 +120,7 @@ export default function Index() {
       >
         {/* Clean Sticky Glass Top Bar */}
         <header className="sticky top-0 z-30 bg-[#050811]/82 backdrop-blur-xl border-b border-white/[0.07]">
-          <div
-            className={`${
-              activeTab === 'agents' ? 'max-w-5xl' : 'max-w-xl lg:max-w-[1220px]'
-            } mx-auto px-4 py-3 flex items-center justify-between gap-3`}
-          >
+          <div className="max-w-xl lg:max-w-[1220px] mx-auto px-4 py-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
@@ -366,16 +364,46 @@ export default function Index() {
             )}
 
             {activeTab === 'agents' && (
-              <Suspense
-                fallback={
-                  <div className="rounded-2xl bg-[#0B0D11] border border-white/10 p-8 flex flex-col items-center justify-center gap-3 text-center">
-                    <Loader2 className="w-6 h-6 animate-spin text-purple-400" />
-                    <p className="text-xs text-zinc-300">Načítavam izolovanú vrstvu AI Agenti…</p>
+              <div className="space-y-6">
+                <DefaiSwarmDashboard
+                  userId={user?.id ?? null}
+                  isSupabaseAuthed={Boolean(user?.id && !user.id.startsWith('safe-'))}
+                  systemState={advisor.systemState}
+                  marketCache={advisor.marketCache}
+                  cycle={advisor.cycle}
+                  execution={advisor.execution}
+                  sentinelSummary={advisor.sentinelSummary}
+                  macroShieldActive={Boolean(
+                    advisor.latestBriefing?.macro_shield_active ||
+                      advisor.newsRadar?.macroShieldActive,
+                  )}
+                  weeklyBudgetUsd={advisor.weeklyBudgetUsd}
+                  userWallets={advisor.userWallets}
+                  onNotify={(tone, msg) => {
+                    if (tone === 'success') toast.success(msg);
+                    else if (tone === 'warning') toast.warning(msg);
+                    else toast.error(msg);
+                  }}
+                />
+
+                <details className="obsidian-card overflow-hidden">
+                  <summary className="px-4 py-3 text-xs font-medium text-zinc-400 hover:text-zinc-200 cursor-pointer select-none">
+                    Rozšírené Safe&#123;Wallet&#125; &amp; autonómne nástroje (izolovaná vrstva)
+                  </summary>
+                  <div className="p-4 border-t border-white/[0.06]">
+                    <Suspense
+                      fallback={
+                        <div className="rounded-2xl bg-[#0B0D11] border border-white/10 p-8 flex flex-col items-center justify-center gap-3 text-center">
+                          <Loader2 className="w-6 h-6 animate-spin text-purple-400" />
+                          <p className="text-xs text-zinc-300">Načítavam izolovanú vrstvu AI Agenti…</p>
+                        </div>
+                      }
+                    >
+                      <IsolatedAgentPage lang="sk" />
+                    </Suspense>
                   </div>
-                }
-              >
-                <IsolatedAgentPage lang="sk" />
-              </Suspense>
+                </details>
+              </div>
             )}
           </>
         )}

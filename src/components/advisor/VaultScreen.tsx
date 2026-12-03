@@ -16,6 +16,11 @@ import type { VaultEngineResult } from '@/lib/vaultEngine';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import { formatPriceUsd, formatUsd } from '@/components/advisor/formatters';
 import { CopyPill, NetworkBadge, formatDotDecimal } from '@/components/advisor/TerminalPrimitives';
+import {
+  BRIDGE_MIN_USD,
+  BTC_COLD_SWEEP_MIN_USD,
+  SWAP_MIN_USD,
+} from '@/defai/thresholds';
 
 interface Props {
   systemState: SystemState;
@@ -43,6 +48,12 @@ export function VaultScreen({
   const [customInUsd, setCustomInUsd] = useState<string>('');
 
   const { weeklyDrip, solanaBridge, bySymbol } = vault;
+  const effectiveBridgeThresholdUsd = BRIDGE_MIN_USD;
+  const effectiveBridgeReady = solanaBridge.pendingUsd >= effectiveBridgeThresholdUsd;
+  const effectiveBridgeProgressPct = Math.min(
+    100,
+    (solanaBridge.pendingUsd / effectiveBridgeThresholdUsd) * 100,
+  );
 
   const runBusy = async (key: string, fn: () => Promise<void>) => {
     setBusyAction(key);
@@ -279,8 +290,8 @@ export function VaultScreen({
         </div>
       </section>
 
-      {/* 4. BATCH BRIDGE ARBITRUM -> SOLANA ($500+) & NYSE GUARD */}
-      <section className="obsidian-card p-5 space-y-4">
+      {/* 4. BATCH BRIDGE ARBITRUM -> SOLANA ($150+) & NYSE GUARD */}
+      <section data-testid="vault-solana-bridge-card" className="obsidian-card p-5 space-y-4">
         <div className="flex items-start justify-between gap-2 flex-wrap">
           <div>
             <h2 className="text-sm font-medium text-zinc-200 flex items-center gap-2">
@@ -288,7 +299,7 @@ export function VaultScreen({
               Dávkový bridge Arbitrum → Solana
             </h2>
             <p className="text-[11px] text-zinc-400 mt-0.5">
-              sUSDS (ARB) → USDC (Solana) cez Jumper / deBridge pri dosiahnutí $500+.
+              sUSDS (ARB) → USDC (Solana) cez Jumper / deBridge / CCTP pri dosiahnutí ${effectiveBridgeThresholdUsd}+.
             </p>
           </div>
           <span
@@ -303,7 +314,7 @@ export function VaultScreen({
           </span>
         </div>
 
-        {solanaBridge.ready && (
+        {effectiveBridgeReady && (
           <div className="rounded-xl bg-purple-500/15 border border-purple-400/35 p-3 text-xs font-semibold text-purple-200">
             PRIPRAVENÝ DÁVKOVÝ BRIDGE NA SOLANU ({formatUsd(solanaBridge.pendingUsd, 0)})
           </div>
@@ -312,18 +323,24 @@ export function VaultScreen({
         <div className="space-y-2">
           <div className="flex items-center justify-between text-xs">
             <span className="text-zinc-400">Nahromadené na premostenie</span>
-            <span className="font-semibold text-white data-value">
-              {formatUsd(solanaBridge.pendingUsd, 2)} / $500
+            <span
+              data-testid="vault-bridge-progress-label"
+              className="font-semibold text-white data-value"
+            >
+              {formatUsd(solanaBridge.pendingUsd, 2)} / ${effectiveBridgeThresholdUsd}
             </span>
           </div>
           <div className="h-2.5 rounded-full bg-[#111620] overflow-hidden border border-white/[0.06]">
             <div
               className={`h-full rounded-full transition-all ${
-                solanaBridge.ready ? 'bg-purple-400' : 'bg-sky-400'
+                effectiveBridgeReady ? 'bg-purple-400' : 'bg-sky-400'
               }`}
-              style={{ width: `${solanaBridge.progressPct}%` }}
+              style={{ width: `${effectiveBridgeProgressPct}%` }}
             />
           </div>
+          <p className="text-[10px] text-zinc-500 data-value">
+            Optimalizované prahy: Swap ≥ ${SWAP_MIN_USD} · Bridge ARB↔SOL ≥ ${effectiveBridgeThresholdUsd} · Cold BTC UTXO ≥ ${BTC_COLD_SWEEP_MIN_USD}
+          </p>
         </div>
 
         <div className="grid grid-cols-3 gap-2 text-center">
