@@ -342,7 +342,7 @@ export function LimitsJournalScreen({
                         className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#05080A] text-xs font-semibold disabled:opacity-50 transition"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>Zapísať Limit</span>
+                        <span className="truncate">Naplnený</span>
                       </button>
                       <button
                         type="button"
@@ -351,7 +351,7 @@ export function LimitsJournalScreen({
                         className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-semibold disabled:opacity-50 transition"
                       >
                         <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">Expirovalo → rezerva</span>
+                        <span className="truncate">Nenaplnil</span>
                       </button>
                     </div>
                   </div>

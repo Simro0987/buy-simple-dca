@@ -1,14 +1,19 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   HardDrive,
-  Layers,
+  Lock,
+  Pencil,
+  PieChart as PieChartIcon,
   PlusCircle,
   RefreshCw,
   Settings2,
-  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
   TrendingUp,
   Upload,
   Wallet,
@@ -16,27 +21,55 @@ import {
 import {
   Area,
   CartesianGrid,
+  Cell,
   ComposedChart,
   Line,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import type { AdvisorSymbol } from '@/lib/advisorAssets';
+import type {
+  AdvisorSymbol,
+  AdvisorTransaction,
+  MarketCache,
+  SystemState,
+} from '@/lib/advisorAssets';
+import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import type { BenchmarkTimeSeriesPoint, PortfolioAndRotationResult } from '@/lib/rotationEngine';
 import type { CapitulationEngineResult } from '@/lib/capitulationEngine';
 import type { DefiSaverLeverageResult } from '@/lib/leverageEngine';
+import type { VaultEngineResult } from '@/lib/vaultEngine';
 import type { NetWorthVsInvestedPoint } from '@/hooks/useAdvisorState';
 import type { PortfolioDriftItem, UserWalletRow, WalletDriftSummary } from '@/lib/walletSync';
 import type { AaveLeverageModalDraft } from '@/components/advisor/AaveLeverageModal';
+import {
+  computeAssetCardAnalytics,
+  computeBasketDonutData,
+  computePortfolioPnlSummary,
+  computeSmartVsPlainDca,
+  computeWbtcRiskAndContrarianCheck,
+  filterSeriesByTimeframe,
+  type ChartTimeframe,
+} from '@/lib/portfolioAnalytics';
+import { evaluateDefiBrain } from '@/lib/defiBrain';
+import { DefiBrainCard } from '@/components/advisor/DefiBrainCard';
 import { formatBtc, formatPct, formatPriceUsd, formatUsd } from '@/components/advisor/formatters';
-import { CopyPill, NetworkBadge, formatDotDecimal } from '@/components/advisor/TerminalPrimitives';
+import { NetworkBadge } from '@/components/advisor/TerminalPrimitives';
 
 interface Props {
+  systemState: SystemState;
+  market: MarketCache | null;
+  cycle: CycleEvaluationResult;
   portfolio: PortfolioAndRotationResult;
+  vault: VaultEngineResult;
   capitulation: CapitulationEngineResult;
   leverage: DefiSaverLeverageResult;
+  transactions: AdvisorTransaction[];
+  activeDcaSymbols: AdvisorSymbol[];
+  compoundUsdcBorrowApy: number | null;
   benchmarkSeries: BenchmarkTimeSeriesPoint[];
   netWorthVsInvestedSeries: NetWorthVsInvestedPoint[];
   btcPriceUsd: number;
@@ -61,6 +94,7 @@ interface Props {
 }
 
 const STAKING_YIELD_SYMBOLS = new Set<AdvisorSymbol>(['wstETH', 'SOL', 'HYPE']);
+const TIMEFRAMES: ChartTimeframe[] = ['1W', '1M', '3M', '1Y', 'ALL'];
 
 function formatQtyCompact(symbol: string, qty: number): string {
   const decimals = symbol === 'BTC' || symbol === 'WBTC' ? 6 : 4;
@@ -68,9 +102,16 @@ function formatQtyCompact(symbol: string, qty: number): string {
 }
 
 export function PortfolioScreen({
+  systemState,
+  market,
+  cycle,
   portfolio,
+  vault,
   capitulation,
   leverage,
+  transactions,
+  activeDcaSymbols,
+  compoundUsdcBorrowApy,
   benchmarkSeries,
   netWorthVsInvestedSeries,
   btcPriceUsd,
@@ -89,6 +130,10 @@ export function PortfolioScreen({
   onRecordRotation,
 }: Props) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [timeframe, setTimeframe] = useState<ChartTimeframe>('ALL');
+  const [openBreakdown, setOpenBreakdown] = useState<Record<string, boolean>>({});
+  const [openFiveFactor, setOpenFiveFactor] = useState<Record<string, boolean>>({});
+
   const { benchmark, custody, rotationTriggers, dcaHoldings } = portfolio;
   const stress = capitulation.aaveStressTest;
 
@@ -101,31 +146,70 @@ export function PortfolioScreen({
     }
   };
 
+  const pnl = useMemo(
+    () => computePortfolioPnlSummary({ portfolio, vault, transactions, market }),
+    [portfolio, vault, transactions, market],
+  );
+
+  const basketDonut = useMemo(
+    () => computeBasketDonutData({ portfolio, vault }),
+    [portfolio, vault],
+  );
+  const hasDonutData = basketDonut.some((s) => s.usd > 0);
+
+  const filteredNetWorthSeries = useMemo(
+    () => filterSeriesByTimeframe(netWorthVsInvestedSeries, timeframe),
+    [netWorthVsInvestedSeries, timeframe],
+  );
+
+  const wbtcRisk = useMemo(
+    () => computeWbtcRiskAndContrarianCheck({ market, cycle, leverage }),
+    [market, cycle, leverage],
+  );
+
+  const smartVsPlain = useMemo(
+    () =>
+      computeSmartVsPlainDca({
+        transactions,
+        market,
+        portfolio,
+        activeSymbols: activeDcaSymbols,
+      }),
+    [transactions, market, portfolio, activeDcaSymbols],
+  );
+
+  const defiBrain = useMemo(
+    () =>
+      evaluateDefiBrain({
+        btcPriceUsd,
+        btc200dSma: market?.btc_200d_sma ?? market?.payload?.assets?.BTC?.sma_200 ?? null,
+        coldStorageBtc: systemState.cold_storage_btc,
+        defiCollateralWbtc: systemState.defi_collateral_wbtc,
+        defiDebtUsdc: systemState.defi_debt_usdc,
+        aaveUsdcBorrowApy: market?.aave_usdc_borrow_apy ?? null,
+        compoundUsdcBorrowApy,
+        sBtc: cycle.sBtc,
+        fearGreedIndex: market?.fear_greed_index ?? null,
+        athPriceUsd: market?.btc_ath_usd ?? systemState.ath_price_usd ?? null,
+      }),
+    [
+      btcPriceUsd,
+      market?.btc_200d_sma,
+      market?.payload?.assets?.BTC?.sma_200,
+      market?.aave_usdc_borrow_apy,
+      market?.fear_greed_index,
+      market?.btc_ath_usd,
+      systemState.cold_storage_btc,
+      systemState.defi_collateral_wbtc,
+      systemState.defi_debt_usdc,
+      systemState.ath_price_usd,
+      compoundUsdcBorrowApy,
+      cycle.sBtc,
+    ],
+  );
+
   const alphaPositive = benchmark.alphaBtc >= 0;
-  const recommendedSupplyWbtc =
-    custody.arbWbtc > 0 ? custody.arbWbtc : custody.netAaveBtc > 0 ? custody.netAaveBtc : 0;
-  const recommendedBoostUsdc =
-    leverage.rebalance.action === 'BOOST'
-      ? leverage.rebalance.actionUsdc
-      : leverage.rebalance.action === 'REPAY_FULL' || leverage.rebalance.action === 'REPAY_PARTIAL'
-        ? leverage.rebalance.actionUsdc
-        : 0;
-
-  // LTV / Health Factor Gauge calculation (0%..80% LTV visual scale)
-  const displayLtvPct = Math.max(0, Math.min(80, leverage.currentLtvPct));
-  const ltvMarkerLeftPct = Math.min(100, (displayLtvPct / 80) * 100);
-  const ltvTone =
-    leverage.currentLtvPct <= 35
-      ? { label: 'Bezpečné pásmo', text: 'text-emerald-300', badge: 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300' }
-      : leverage.currentLtvPct <= 55
-        ? { label: 'Zvýšená pozornosť', text: 'text-amber-300', badge: 'bg-amber-500/12 border-amber-500/30 text-amber-300' }
-        : { label: 'Vysoké riziko LTV', text: 'text-rose-300', badge: 'bg-rose-500/12 border-rose-500/30 text-rose-300' };
-
   const liveDefiSaver = walletDrift.latestDefiSaver;
-  const latestNetWorthPoint =
-    netWorthVsInvestedSeries.length > 0
-      ? netWorthVsInvestedSeries[netWorthVsInvestedSeries.length - 1]
-      : null;
 
   return (
     <div className="space-y-4">
@@ -199,54 +283,87 @@ export function PortfolioScreen({
         </section>
       )}
 
-      {/* BENTO ROW 1: Asymmetric 12-Col Grid (Net Worth + Dual Charts 8 cols | DeFi Saver Health Gauge 4 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* LEFT BENTO (8 COLS): HERO NET WORTH + ACTION BAR + DUAL CHARTS */}
-        <section className="lg:col-span-8 obsidian-card relative overflow-hidden p-5 space-y-4">
+      {/* BENTO ROW 1: 4-METRIC PnL HEADER + BASKET DONUT CHART */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* LEFT (8 COLS): 4-METRIC PnL KPI GRID + ACTION BAR */}
+        <section
+          data-testid="portfolio-pnl-header"
+          className="lg:col-span-8 obsidian-card relative overflow-hidden p-4 sm:p-5 space-y-4"
+        >
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-emerald-500/[0.08] via-indigo-500/[0.03] to-transparent"
+            className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-emerald-500/[0.08] via-indigo-500/[0.03] to-transparent"
           />
 
-          <div className="relative flex items-start justify-between gap-3 flex-wrap">
-            <div className="space-y-1">
-              <p className="obsidian-kicker">Čisté DCA Portfólio · 100 % BTC Benchmark</p>
-              <p className="text-3xl font-semibold tracking-tight text-white data-value">
-                {formatUsd(benchmark.totalDcaUsd, 2)}
+          <div className="relative flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <p className="obsidian-kicker">Portfólio PnL · Arbitrum One &amp; Solana</p>
+              <p className="text-xs text-zinc-400 mt-0.5 data-value">
+                {formatBtc(benchmark.totalDcaBtc, 6)} čisté DCA · Alfa vs 100 % BTC:{' '}
+                <strong className={alphaPositive ? 'text-emerald-400' : 'text-rose-400'}>
+                  {benchmark.hasBenchmarkData ? formatPct(benchmark.alphaPct, 1, true) : '—'}
+                </strong>
               </p>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-medium text-emerald-400 data-value">
-                  {formatBtc(benchmark.totalDcaBtc, 6)}
-                </span>
-                {custody.debtInBtc > 0 && (
-                  <span className="text-[11px] text-zinc-500">(čisté imanie po odpočítaní dlhu)</span>
-                )}
-              </div>
             </div>
-
-            {/* Crisp Colored Alpha Badge */}
-            <div
-              className={`inline-flex flex-col items-end rounded-xl border px-3 py-2 ${
-                !benchmark.hasBenchmarkData
-                  ? 'bg-white/[0.03] border-white/[0.08] text-zinc-400'
-                  : alphaPositive
-                    ? 'bg-emerald-500/12 border-emerald-500/28 text-emerald-300'
-                    : 'bg-rose-500/12 border-rose-500/28 text-rose-300'
-              }`}
-            >
-              <span className="text-[10px] uppercase tracking-wider opacity-80">Alfa vs 100 % BTC</span>
-              <span className="text-sm font-semibold data-value mt-0.5">
-                {benchmark.hasBenchmarkData ? formatPct(benchmark.alphaPct, 1, true) : '—'}
-              </span>
-              <span className="text-[10px] data-value opacity-85">
-                {benchmark.hasBenchmarkData
-                  ? `${alphaPositive ? '+' : ''}${formatBtc(benchmark.alphaBtc, 6)}`
-                  : 'Čaká na 1. zápis'}
-              </span>
+            <div className="flex items-center gap-1.5">
+              <NetworkBadge network="ARBITRUM" />
+              <NetworkBadge network="SOLANA" />
             </div>
           </div>
 
-          {/* Action Bar: + Zapísať tokeny, Import CSV / JSON, Nastavenia & API kľúče, Sync Peňaženiek */}
+          {/* 2x2 PnL KPI Grid */}
+          <div className="relative grid grid-cols-2 gap-2.5">
+            <div data-testid="kpi-hodnota" className="obsidian-tile p-3.5 space-y-1">
+              <p className="obsidian-kicker">Hodnota</p>
+              <p className="text-xl sm:text-2xl font-semibold text-white data-value tracking-tight">
+                {formatUsd(pnl.totalValueUsd, 2)}
+              </p>
+              <p className="text-[11px] text-zinc-400 data-value">
+                Stakované / kolaterál: {formatUsd(pnl.stakedOrCollateralUsd, 0)}
+              </p>
+            </div>
+
+            <div data-testid="kpi-vlozeny-kapital" className="obsidian-tile p-3.5 space-y-1">
+              <p className="obsidian-kicker">Vložený kapitál</p>
+              <p className="text-xl sm:text-2xl font-semibold text-white data-value tracking-tight">
+                {formatUsd(pnl.investedCapitalUsd, 2)}
+              </p>
+              <p className="text-[11px] text-zinc-400 data-value">
+                Aktívnych pozícií: {pnl.activePositionsCount}
+              </p>
+            </div>
+
+            <div data-testid="kpi-nerealizovane-pnl" className="obsidian-tile p-3.5 space-y-1">
+              <p className="obsidian-kicker">Nerealizované PnL</p>
+              <p
+                className={`text-lg sm:text-xl font-semibold data-value tracking-tight ${
+                  pnl.unrealizedPnlUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {pnl.unrealizedPnlUsd >= 0 ? '+' : ''}
+                {formatUsd(pnl.unrealizedPnlUsd, 2)}{' '}
+                <span className="text-xs font-medium">
+                  ({formatPct(pnl.unrealizedPnlPct, 1, true)})
+                </span>
+              </p>
+              <p className="text-[10px] text-zinc-400 data-value leading-snug">
+                Cenový pohyb: {formatUsd(pnl.priceMovementPnlUsd, 0)} · Staking výnos:{' '}
+                <span className="text-teal-300">{formatUsd(pnl.stakingYieldPnlUsd, 0)}</span>
+              </p>
+            </div>
+
+            <div data-testid="kpi-vybrane-zisky" className="obsidian-tile p-3.5 space-y-1">
+              <p className="obsidian-kicker">Vybrané zisky (Realized)</p>
+              <p className="text-lg sm:text-xl font-semibold text-amber-300 data-value tracking-tight">
+                {formatUsd(pnl.realizedProfitUsd, 2)}
+              </p>
+              <p className="text-[10px] text-zinc-400 leading-snug">
+                Kumulatívne z rotácií a Skim &amp; Lock
+              </p>
+            </div>
+          </div>
+
+          {/* Action Bar */}
           <div className="relative grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
               type="button"
@@ -268,11 +385,6 @@ export function PortfolioScreen({
               type="button"
               disabled={syncingWallets || userWallets.length === 0}
               onClick={() => void onSyncWallets()}
-              title={
-                userWallets.length === 0
-                  ? 'Pridaj verejné peňaženky v Nastaveniach'
-                  : 'Synchronizovať Read-Only peňaženky'
-              }
               className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white/[0.04] hover:bg-indigo-500/15 border border-white/[0.08] text-indigo-300 text-xs font-medium transition disabled:opacity-45"
             >
               <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncingWallets ? 'animate-spin' : ''}`} />
@@ -293,48 +405,108 @@ export function PortfolioScreen({
               <span className="truncate">Nastavenia &amp; Vault</span>
             </button>
           </div>
+        </section>
 
-          {/* Benchmark Telemetry Strip */}
-          <div className="relative grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            <div className="obsidian-tile p-3">
-              <p className="obsidian-kicker">Tieňový 100 % BTC</p>
-              <p className="text-sm font-semibold text-white data-value mt-1">
-                {benchmark.hasBenchmarkData ? formatBtc(benchmark.benchmarkBtc, 6) : '0,000000 BTC'}
+        {/* RIGHT (4 COLS): BASKET DONUT CHART (GRAF ROZLOŽENIA) */}
+        <section
+          data-testid="basket-donut-card"
+          className="lg:col-span-4 obsidian-card p-4 sm:p-5 flex flex-col justify-between gap-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-medium text-zinc-100 flex items-center gap-2">
+              <PieChartIcon className="w-4 h-4 text-emerald-400 shrink-0" />
+              Graf rozloženia
+            </h2>
+            <span className="text-[10px] text-zinc-400 data-value">4 koše</span>
+          </div>
+
+          <div className="h-40 w-full flex items-center justify-center">
+            {hasDonutData ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={basketDonut.filter((d) => d.usd > 0)}
+                    dataKey="usd"
+                    nameKey="labelSk"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={42}
+                    outerRadius={66}
+                    paddingAngle={2}
+                  >
+                    {basketDonut
+                      .filter((d) => d.usd > 0)
+                      .map((slice) => (
+                        <Cell key={slice.key} fill={slice.color} stroke="rgba(5,8,17,0.8)" />
+                      ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#080C17',
+                      border: '1px solid rgba(255,255,255,0.1)',
+                      borderRadius: '12px',
+                      fontSize: '11px',
+                      color: '#F4F4F5',
+                    }}
+                    formatter={(val: number) => [formatUsd(Number(val), 2), 'Hodnota']}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            ) : (
+              <p className="text-xs text-zinc-500 text-center px-3">
+                Donut graf rozloženia sa vykreslí hneď po prvom zapísanom nákupe alebo synchronizácii peňaženky.
               </p>
-              <p className="text-[11px] text-zinc-500 data-value mt-0.5">
-                {benchmark.hasBenchmarkData
-                  ? `Vložené: ${formatUsd(benchmark.dcaTxInvestedUsd, 0)}`
-                  : 'Zapisuj DCA nákupy'}
-              </p>
-            </div>
-            <div className="obsidian-tile p-3">
-              <p className="obsidian-kicker">Podiel Core BTC</p>
-              <p className="text-sm font-semibold text-white data-value mt-1">
-                {portfolio.coreBtcSharePct.toFixed(1)} % z DCA
-              </p>
-              <p className="text-[11px] text-zinc-500 mt-0.5">Trezor 80/20 oddelený</p>
-            </div>
-            <div className="obsidian-tile p-3 col-span-2 sm:col-span-1">
-              <p className="obsidian-kicker">Nerealizovaný zisk</p>
-              <p
-                className={`text-sm font-semibold data-value mt-1 ${
-                  latestNetWorthPoint && latestNetWorthPoint.netWorthUsd >= latestNetWorthPoint.investedUsd
-                    ? 'text-emerald-400'
-                    : 'text-rose-400'
-                }`}
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 text-[11px] data-value">
+            {basketDonut.map((slice) => (
+              <div
+                key={slice.key}
+                className="rounded-lg bg-[#111620] border border-white/[0.06] px-2.5 py-1.5 flex items-center justify-between gap-1.5"
               >
-                {latestNetWorthPoint
-                  ? formatUsd(latestNetWorthPoint.netWorthUsd - latestNetWorthPoint.investedUsd, 0)
-                  : '—'}
-              </p>
-              <p className="text-[11px] text-zinc-500 data-value mt-0.5">
-                Čistá hodnota vs. vklady
-              </p>
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: slice.color }}
+                  />
+                  <span className="truncate text-zinc-300 font-sans text-[10px]">{slice.labelSk}</span>
+                </span>
+                <span className="text-white font-semibold shrink-0">{slice.pct.toFixed(0)}%</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      {/* BENTO ROW 2: CHARTS WITH TIMEFRAME SELECTOR + SMART VS PLAIN DCA + WBTC RISK CHECK */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* LEFT (8 COLS): NET WORTH / 100% BTC CHARTS + TIMEFRAME PILLS + SMART VS PLAIN DCA */}
+        <section className="lg:col-span-8 obsidian-card p-4 sm:p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h2 className="text-sm font-medium text-zinc-100">Vývoj portfólia &amp; Benchmarky</h2>
+            <div
+              data-testid="chart-timeframe-selector"
+              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#111620] border border-white/[0.06]"
+            >
+              {TIMEFRAMES.map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => setTimeframe(tf)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold data-value transition ${
+                    timeframe === tf
+                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                      : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                  }`}
+                >
+                  {tf}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* DUAL MODERN FINTECH CHARTS (Net Worth vs. Invested Capital + 100% BTC Alpha) */}
-          <div className="relative grid grid-cols-1 xl:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
             {/* CHART 1: Celková hodnota vs. Vložený kapitál */}
             <div
               data-testid="net-worth-vs-invested-chart"
@@ -355,15 +527,15 @@ export function PortfolioScreen({
                   </span>
                 </div>
               </div>
-              {netWorthVsInvestedSeries.length < 2 ? (
+              {filteredNetWorthSeries.length < 2 ? (
                 <p className="text-xs text-zinc-500 py-8 text-center">
                   Graf hodnoty vs. vloženého kapitálu sa vykreslí po aspoň 2 zapísaných DCA nákupoch.
                 </p>
               ) : (
-                <div className="h-48 w-full">
+                <div className="h-44 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <ComposedChart
-                      data={netWorthVsInvestedSeries}
+                      data={filteredNetWorthSeries}
                       margin={{ top: 8, right: 6, left: -10, bottom: 0 }}
                     >
                       <defs>
@@ -371,18 +543,9 @@ export function PortfolioScreen({
                           <stop offset="0%" stopColor="#10B981" stopOpacity={0.14} />
                           <stop offset="100%" stopColor="#10B981" stopOpacity={0.0} />
                         </linearGradient>
-                        <linearGradient id="bentoInvestedWash" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#6366F1" stopOpacity={0.1} />
-                          <stop offset="100%" stopColor="#6366F1" stopOpacity={0.0} />
-                        </linearGradient>
                       </defs>
                       <CartesianGrid stroke="rgba(255,255,255,0.045)" vertical={false} />
-                      <XAxis
-                        dataKey="label"
-                        tick={{ fill: '#71717A', fontSize: 10 }}
-                        axisLine={false}
-                        tickLine={false}
-                      />
+                      <XAxis dataKey="label" tick={{ fill: '#71717A', fontSize: 10 }} axisLine={false} tickLine={false} />
                       <YAxis
                         tick={{ fill: '#71717A', fontSize: 10 }}
                         axisLine={false}
@@ -396,30 +559,14 @@ export function PortfolioScreen({
                           borderRadius: '12px',
                           fontSize: '11px',
                           color: '#F4F4F5',
-                          fontVariantNumeric: 'tabular-nums',
                         }}
                         formatter={(val: number, name: string) => [
                           formatUsd(Number(val), 2),
                           name === 'netWorthUsd' ? 'Celková hodnota' : 'Vložený kapitál',
                         ]}
                       />
-                      <Area
-                        type="monotone"
-                        dataKey="investedUsd"
-                        stroke="#818CF8"
-                        strokeWidth={2}
-                        strokeDasharray="4 4"
-                        fill="url(#bentoInvestedWash)"
-                        dot={false}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="netWorthUsd"
-                        stroke="#10B981"
-                        strokeWidth={2}
-                        fill="url(#bentoNetWorthWash)"
-                        dot={false}
-                      />
+                      <Line type="monotone" dataKey="investedUsd" stroke="#818CF8" strokeWidth={2} strokeDasharray="4 4" dot={false} />
+                      <Area type="monotone" dataKey="netWorthUsd" stroke="#10B981" strokeWidth={2} fill="url(#bentoNetWorthWash)" dot={false} />
                     </ComposedChart>
                   </ResponsiveContainer>
                 </div>
@@ -430,23 +577,16 @@ export function PortfolioScreen({
             <div className="obsidian-tile p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <p className="text-xs font-medium text-zinc-100">100 % BTC Benchmark (Alfa)</p>
-                <div className="flex items-center gap-2.5 text-[10px] text-zinc-400">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                    Systém
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-0.5 bg-amber-400" />
-                    100 % BTC
-                  </span>
-                </div>
+                <span className="text-[10px] data-value text-zinc-400">
+                  Tieň: {benchmark.hasBenchmarkData ? formatBtc(benchmark.benchmarkBtc, 6) : '0 BTC'}
+                </span>
               </div>
               {benchmarkSeries.length < 2 ? (
                 <p className="text-xs text-zinc-500 py-8 text-center">
                   Graf Alfy v BTC sa vykreslí automaticky po zapísaní aspoň 2 reálnych DCA nákupov.
                 </p>
               ) : (
-                <div className="h-48 w-full">
+                <div className="h-44 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <ComposedChart
                       data={benchmarkSeries}
@@ -459,12 +599,7 @@ export function PortfolioScreen({
                         </linearGradient>
                       </defs>
                       <CartesianGrid stroke="rgba(255,255,255,0.045)" vertical={false} />
-                      <XAxis
-                        dataKey="label"
-                        tick={{ fill: '#71717A', fontSize: 10 }}
-                        axisLine={false}
-                        tickLine={false}
-                      />
+                      <XAxis dataKey="label" tick={{ fill: '#71717A', fontSize: 10 }} axisLine={false} tickLine={false} />
                       <YAxis
                         tick={{ fill: '#71717A', fontSize: 10 }}
                         axisLine={false}
@@ -478,277 +613,125 @@ export function PortfolioScreen({
                           borderRadius: '12px',
                           fontSize: '11px',
                           color: '#F4F4F5',
-                          fontVariantNumeric: 'tabular-nums',
                         }}
                         formatter={(val: number, name: string) => [
                           `${Number(val).toFixed(6)} BTC`,
                           name === 'systemBtc' ? 'Tvoj systém (čisté BTC)' : '100 % BTC DCA',
                         ]}
                       />
-                      <Area
-                        type="monotone"
-                        dataKey="systemBtc"
-                        stroke="#10B981"
-                        strokeWidth={2}
-                        fill="url(#obsidianAlphaFill)"
-                        dot={false}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="benchmarkBtc"
-                        stroke="#F59E0B"
-                        strokeWidth={2}
-                        strokeDasharray="4 4"
-                        dot={false}
-                      />
+                      <Area type="monotone" dataKey="systemBtc" stroke="#10B981" strokeWidth={2} fill="url(#obsidianAlphaFill)" dot={false} />
+                      <Line type="monotone" dataKey="benchmarkBtc" stroke="#F59E0B" strokeWidth={2} strokeDasharray="4 4" dot={false} />
                     </ComposedChart>
                   </ResponsiveContainer>
                 </div>
               )}
             </div>
           </div>
+
+          {/* SMART DCA VS PLAIN DCA COMPARISON STRIP */}
+          <div
+            data-testid="smart-vs-plain-dca-card"
+            className="obsidian-tile p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="space-y-0.5">
+              <p className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                Smart DCA vs. Plain DCA
+              </p>
+              <p className="text-[11px] text-zinc-400">
+                {smartVsPlain.hasData
+                  ? `Porovnanie po ${smartVsPlain.weeklyRecordsCount} nákupných dňoch (vložené ${formatUsd(smartVsPlain.totalInvestedUsd, 0)}).`
+                  : 'Aktivuje sa automaticky po zapísaní aspoň 1 týždenného DCA nákupu.'}
+              </p>
+            </div>
+            {smartVsPlain.hasData && (
+              <div className="flex items-center gap-3 text-xs data-value shrink-0 flex-wrap">
+                <div>
+                  <span className="text-[10px] text-zinc-400 block">Smart DCA</span>
+                  <strong className="text-white">{formatUsd(smartVsPlain.smartDcaValueUsd, 0)}</strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-zinc-400 block">Plain DCA</span>
+                  <strong className="text-zinc-300">{formatUsd(smartVsPlain.plainDcaValueUsd, 0)}</strong>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                    smartVsPlain.smartAdvantageUsd >= 0
+                      ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
+                      : 'bg-rose-500/12 text-rose-300 border-rose-500/30'
+                  }`}
+                >
+                  {smartVsPlain.smartAdvantageUsd >= 0 ? '+' : ''}
+                  {formatUsd(smartVsPlain.smartAdvantageUsd, 0)} (
+                  {formatPct(smartVsPlain.smartAdvantagePct, 1, true)})
+                </span>
+              </div>
+            )}
+          </div>
         </section>
 
-        {/* RIGHT BENTO (4 COLS): DEFI SAVER & PÁKA + LTV / HEALTH FACTOR GAUGE */}
+        {/* RIGHT (4 COLS): WBTC RISK CHECK & CONTRARIAN CHECK */}
         <section
-          data-testid="defi-saver-bento-card"
-          className="lg:col-span-4 obsidian-card p-5 space-y-4"
+          data-testid="wbtc-risk-check-card"
+          className="lg:col-span-4 obsidian-card p-4 sm:p-5 space-y-3"
         >
-          <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-medium text-zinc-100 flex items-center gap-2">
-              <Layers className="w-4 h-4 text-sky-400" />
-              DeFi Saver &amp; Páka
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              WBTC Risk &amp; Contrarian Check
             </h2>
             <span
-              className={`text-[10px] font-medium px-2.5 py-0.5 rounded-full border data-value ${
-                leverage.highBorrowApyWarning
-                  ? 'bg-rose-500/12 text-rose-300 border-rose-500/35'
-                  : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                wbtcRisk.pegWarning
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                  : 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
               }`}
             >
-              {leverage.borrowApyBadgeSk}
+              {wbtcRisk.pegWarning ? 'PEG POZOR' : 'PEG OK'}
             </span>
           </div>
 
-          {/* VISUAL LTV / HEALTH FACTOR PROGRESS GAUGE */}
-          <div data-testid="ltv-health-gauge" className="obsidian-tile p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="obsidian-kicker">LTV / Health Factor Gauge</p>
-                <div className="flex items-baseline gap-2 mt-0.5">
-                  <span className="text-2xl font-semibold text-white data-value">
-                    {leverage.currentLtvPct.toFixed(1)} %
-                  </span>
-                  <span className="text-xs font-medium text-emerald-400 data-value">
-                    HF {leverage.currentHealthFactor?.toFixed(2) ?? '∞'}
-                  </span>
-                </div>
-              </div>
-              <span className={`text-[10px] font-semibold px-2.5 py-1 rounded-full border ${ltvTone.badge}`}>
-                {ltvTone.label}
-              </span>
-            </div>
-
-            {/* Segmented Risk Progress Bar (0% -> 35% Safe -> 55% Caution -> 80% Liq) */}
-            <div className="relative pt-1">
-              <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-white/[0.06] border border-white/[0.08]">
-                <div className="h-full bg-emerald-500/65" style={{ width: '43.75%' }} />
-                <div className="h-full bg-amber-500/65" style={{ width: '25%' }} />
-                <div className="h-full bg-rose-500/70" style={{ width: '31.25%' }} />
-              </div>
-              <div
-                aria-hidden="true"
-                className="absolute top-0 w-3 h-4 -ml-1.5 rounded-full bg-white shadow-[0_0_12px_rgba(255,255,255,0.9)] border-2 border-[#050811] transition-all duration-300"
-                style={{ left: `${ltvMarkerLeftPct}%` }}
-              />
-            </div>
-
-            <div className="flex items-center justify-between text-[10px] text-zinc-500 data-value">
-              <span>0 %</span>
-              <span>35 % cieľ</span>
-              <span>55 % pozor</span>
-              <span>80 % liq</span>
-            </div>
-          </div>
-
-          {/* LIVE DEFI SAVER ON-CHAIN SNAPSHOT + 1-CLICK APPLY */}
-          {liveDefiSaver && (
-            <div
-              data-testid="live-defi-saver-sync"
-              className="rounded-xl bg-sky-500/10 border border-sky-400/30 p-3 space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-sky-200 flex items-center gap-1.5">
-                  <Wallet className="w-3.5 h-3.5 text-sky-400" />
-                  Živé Aave V3 dáta (Arbitrum)
-                </span>
-                <span className="text-[10px] text-sky-300 data-value">
-                  HF {liveDefiSaver.healthFactor?.toFixed(2) ?? '∞'} · LTV {liveDefiSaver.currentLtvPct.toFixed(1)} %
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-2 text-[11px] data-value">
-                <div className="rounded-lg bg-[#050811]/60 px-2.5 py-1.5">
-                  <span className="text-zinc-400 block text-[10px]">Kolaterál WBTC</span>
-                  <strong className="text-white">{liveDefiSaver.collateralWbtc.toFixed(6)} BTC</strong>
-                  <span className="block text-[10px] text-zinc-400">
-                    {formatUsd(liveDefiSaver.collateralUsd, 0)}
-                  </span>
-                </div>
-                <div className="rounded-lg bg-[#050811]/60 px-2.5 py-1.5">
-                  <span className="text-zinc-400 block text-[10px]">Dlh USDC</span>
-                  <strong className="text-amber-300">{formatUsd(liveDefiSaver.debtUsdc, 2)}</strong>
-                  <span className="block text-[10px] text-zinc-400">
-                    Ratio {liveDefiSaver.collateralRatioPct ? `${liveDefiSaver.collateralRatioPct.toFixed(0)} %` : '∞'}
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={busyKey === 'apply_live_defisaver'}
-                onClick={() => runBusy('apply_live_defisaver', onApplyLiveDefiSaver)}
-                className="w-full py-2 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-[#050811] text-xs font-semibold transition disabled:opacity-50"
+          <div className="space-y-2 text-xs">
+            <div className="obsidian-tile p-3 space-y-0.5">
+              <p className="obsidian-kicker">WBTC / BTC Peg 1:1</p>
+              <p
+                className={`font-semibold data-value ${
+                  wbtcRisk.pegWarning ? 'text-amber-300' : 'text-emerald-300'
+                }`}
               >
-                {busyKey === 'apply_live_defisaver'
-                  ? 'Aplikujem živé dáta…'
-                  : 'Použiť živé DeFi Saver dáta'}
-              </button>
-            </div>
-          )}
-
-          {leverage.highBorrowApyWarning && (
-            <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 p-2.5 text-xs font-medium text-rose-200">
-              {leverage.targetReasonSk}
-            </div>
-          )}
-
-          {/* 4-Tile Collateral / Debt / Ratio / Liquidation */}
-          <div className="grid grid-cols-2 gap-2">
-            <div className="obsidian-tile p-2.5">
-              <p className="obsidian-kicker">Kolaterál WBTC</p>
-              <p className="text-sm font-semibold text-white data-value mt-1">
-                {custody.arbWbtc.toFixed(4)}
-              </p>
-              <p className="text-[10px] text-zinc-500 data-value">
-                {formatUsd(custody.arbWbtc * btcPriceUsd, 0)}
+                {wbtcRisk.pegLabelSk}
               </p>
             </div>
-
-            <div className="obsidian-tile p-2.5">
-              <p className="obsidian-kicker">Dlh USDC</p>
-              <p className="text-sm font-semibold text-amber-300 data-value mt-1">
-                {formatUsd(leverage.equity.defiDebtUsdc, 0)}
-              </p>
-              <p className="text-[10px] text-zinc-500 data-value">
-                Páka {leverage.currentLeverage.toFixed(2)}× / {leverage.targetLeverage.toFixed(1)}×
-              </p>
+            <div className="obsidian-tile p-3 space-y-0.5">
+              <p className="obsidian-kicker">Arbitrum Canonical Bridge</p>
+              <p className="text-zinc-200">{wbtcRisk.bridgeStatusSk}</p>
             </div>
-
-            <div className="obsidian-tile p-2.5">
-              <p className="obsidian-kicker">Ratio</p>
-              <p className="text-sm font-semibold text-white data-value mt-1">
-                {leverage.currentRatioPct !== null ? `${leverage.currentRatioPct.toFixed(0)} %` : '∞'}
-              </p>
-              <p className="text-[10px] text-zinc-500 data-value">
-                Auto-Repay {leverage.autoRepay.triggerRatioPct} %
-              </p>
-            </div>
-
-            <div className="obsidian-tile p-2.5">
-              <p className="obsidian-kicker">Likvidácia BTC</p>
-              <p className="text-sm font-semibold text-rose-300 data-value mt-1">
-                {leverage.liquidationPriceUsd ? formatPriceUsd(leverage.liquidationPriceUsd) : '—'}
-              </p>
-              <p className="text-[10px] text-zinc-500 data-value">
-                Cieľ {leverage.targetLeverage.toFixed(2)}×
-              </p>
+            <div className="obsidian-tile p-3 space-y-0.5">
+              <p className="obsidian-kicker">ATR Volatilita</p>
+              <p className="text-zinc-200">{wbtcRisk.atrStatusSk}</p>
             </div>
           </div>
 
-          {/* Copyable Supply WBTC & Borrow-Boost USDC */}
-          <div className="space-y-2">
-            <div className="obsidian-tile p-3 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="obsidian-kicker text-sky-400/90">Supply WBTC</span>
-                <CopyPill
-                  valueToCopy={formatDotDecimal(recommendedSupplyWbtc, 6)}
-                  label="Kopírovať WBTC"
-                />
-              </div>
-              <p className="text-sm font-semibold text-white data-value">
-                {recommendedSupplyWbtc.toFixed(6)} WBTC
-              </p>
-            </div>
-
-            <div className="obsidian-tile p-3 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="obsidian-kicker text-emerald-400/90">Borrow-Boost USDC</span>
-                <CopyPill
-                  valueToCopy={formatDotDecimal(recommendedBoostUsdc, 2)}
-                  label="Kopírovať USDC"
-                />
-              </div>
-              <p className="text-sm font-semibold text-white data-value">
-                {recommendedBoostUsdc > 0 ? `${formatUsd(recommendedBoostUsdc, 2)} USDC` : '0,00 USDC'}
-              </p>
-              <p className="text-[10px] text-zinc-400">
-                {leverage.autoBoost.enabled
-                  ? `Auto-Boost: ${leverage.autoBoost.triggerRatioPct} % → ${leverage.autoBoost.targetRatioPct} %`
-                  : leverage.autoBoost.statusLabelSk}
-              </p>
-            </div>
+          <div className="rounded-xl bg-amber-500/[0.08] border border-amber-500/25 p-3 text-[11px] text-amber-100/90 leading-relaxed">
+            {wbtcRisk.contrarianPromptSk}
           </div>
-
-          {/* Rebalance Recommendation */}
-          <div className="obsidian-tile p-3 space-y-1">
-            <p className="obsidian-kicker">Dnešná akcia páky (±0,05× pásmo)</p>
-            <p className="text-xs font-semibold text-white">{leverage.rebalance.headlineSk}</p>
-            <p className="text-[11px] text-zinc-400">{leverage.rebalance.detailSk}</p>
-          </div>
-
-          {/* 1-Click Boost & Repay Recording Modals */}
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                onOpenAaveModal({
-                  mode: 'BOOST',
-                  suggestedUsdc: leverage.rebalance.action === 'BOOST' ? leverage.rebalance.actionUsdc : 0,
-                  btcPriceUsd,
-                })
-              }
-              className="py-2.5 px-3 rounded-xl bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-semibold transition"
-            >
-              Zapísať Boost
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onOpenAaveModal({
-                  mode: 'REPAY',
-                  suggestedUsdc:
-                    leverage.rebalance.action === 'REPAY_FULL' || leverage.rebalance.action === 'REPAY_PARTIAL'
-                      ? leverage.rebalance.actionUsdc
-                      : leverage.equity.defiDebtUsdc,
-                  btcPriceUsd,
-                })
-              }
-              className="py-2.5 px-3 rounded-xl bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-semibold transition"
-            >
-              Zapísať Repay
-            </button>
-          </div>
-
-          {stress.defiSaverWarningActive && stress.defiSaverWarningSk && (
-            <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 p-3 text-[11px] font-medium text-rose-200 flex items-start gap-2 leading-relaxed">
-              <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              <span>{stress.defiSaverWarningSk}</span>
-            </div>
-          )}
         </section>
       </div>
 
-      {/* BENTO ROW 2: CORE BTC 67/33 CUSTODY & STRESS-TEST TABLE */}
-      <section className="obsidian-card p-5 space-y-4">
+      {/* BENTO ROW 3: 4-LAYER DEFI MOZOG (ARBITRUM ONE ONLY) */}
+      <DefiBrainCard
+        brain={defiBrain}
+        leverage={leverage}
+        btcPriceUsd={btcPriceUsd}
+        liveDefiSaver={liveDefiSaver}
+        defiSaverWarningSk={stress.defiSaverWarningActive ? stress.defiSaverWarningSk : null}
+        busyKey={busyKey}
+        onApplyLiveDefiSaver={() => runBusy('apply_live_defisaver', onApplyLiveDefiSaver)}
+        onOpenAaveModal={onOpenAaveModal}
+      />
+
+      {/* BENTO ROW 4: CORE BTC 67/33 CUSTODY & STRESS-TEST TABLE */}
+      <section className="obsidian-card p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <HardDrive className="w-4 h-4 text-amber-400 shrink-0" />
@@ -777,11 +760,6 @@ export function PortfolioScreen({
                 <p className="text-[11px] text-zinc-400 data-value mt-0.5">
                   {formatUsd(custody.netAaveUsd, 0)} · {custody.arbSharePct.toFixed(1)} %
                 </p>
-                {custody.debtInBtc > 0 && (
-                  <p className="text-[10px] text-zinc-500 data-value mt-0.5">
-                    Hrubý WBTC: {custody.arbWbtc.toFixed(4)}
-                  </p>
-                )}
               </div>
             </div>
 
@@ -796,20 +774,23 @@ export function PortfolioScreen({
               </div>
             )}
 
-            {/* $1,000 Cold Storage Batch Progress */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-zinc-400">Dávkový presun do Cold Storage ($1 000)</span>
+                <span className="text-zinc-400">Dávkový presun do Cold Storage ($500+)</span>
                 <span className="font-semibold text-white data-value">
-                  {formatUsd(Math.max(custody.excessArbWbtcUsd, custody.pendingColdStorageUsd), 0)} / $1 000
+                  {formatUsd(Math.max(custody.excessArbWbtcUsd, custody.pendingColdStorageUsd), 0)} / $500
                 </span>
               </div>
               <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden border border-white/[0.06]">
                 <div
                   className={`h-full rounded-full transition-all ${
-                    custody.coldBatchReady ? 'bg-emerald-500' : 'bg-amber-400'
+                    Math.max(custody.excessArbWbtcUsd, custody.pendingColdStorageUsd) >= 500
+                      ? 'bg-emerald-500'
+                      : 'bg-amber-400'
                   }`}
-                  style={{ width: `${custody.coldBatchProgressPct}%` }}
+                  style={{
+                    width: `${Math.min(100, (Math.max(custody.excessArbWbtcUsd, custody.pendingColdStorageUsd) / 500) * 100)}%`,
+                  }}
                 />
               </div>
               {(custody.excessArbWbtc > 0 || custody.pendingColdStorageUsd > 0) && btcPriceUsd > 0 && (
@@ -852,18 +833,10 @@ export function PortfolioScreen({
                         {sc.dropFromAnchorPct === 0 ? 'Kotva (0 %)' : `${sc.dropFromAnchorPct} % pod kotvou`}
                       </span>
                       <span className="col-span-3 text-right">{formatPriceUsd(sc.btcPriceUsd)}</span>
-                      <span
-                        className={`col-span-2 text-right font-semibold ${
-                          sc.simLtvPct > 55 ? 'text-amber-300' : 'text-zinc-100'
-                        }`}
-                      >
+                      <span className={`col-span-2 text-right font-semibold ${sc.simLtvPct > 55 ? 'text-amber-300' : 'text-zinc-100'}`}>
                         {sc.simLtvPct.toFixed(1)}%
                       </span>
-                      <span
-                        className={`col-span-2 text-right font-semibold ${
-                          sc.simHealthFactor < 1.3 ? 'text-rose-400' : 'text-emerald-400'
-                        }`}
-                      >
+                      <span className={`col-span-2 text-right font-semibold ${sc.simHealthFactor < 1.3 ? 'text-rose-400' : 'text-emerald-400'}`}>
                         {sc.simHealthFactor.toFixed(2)}
                       </span>
                     </div>
@@ -884,7 +857,7 @@ export function PortfolioScreen({
 
       {/* ACTIVE ROTATION TRIGGERS -> BTC / sUSDS */}
       {rotationTriggers.length > 0 && (
-        <section className="obsidian-card border-amber-500/28 p-5 space-y-3">
+        <section className="obsidian-card border-amber-500/28 p-4 sm:p-5 space-y-3">
           <h2 className="text-sm font-medium text-amber-300 flex items-center gap-2">
             <ArrowRightLeft className="w-4 h-4" />
             Aktívne rotačné spúšťače ({rotationTriggers.length})
@@ -936,93 +909,269 @@ export function PortfolioScreen({
         </section>
       )}
 
-      {/* HOLDINGS LIST */}
-      <section className="obsidian-card p-5 space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
+      {/* ENHANCED ASSET CARDS (WACB, TP1-TP3, OVERHEAT, COLLAPSIBLE STATE BREAKDOWN & 5-FACTOR SCORE) */}
+      <section data-testid="enhanced-asset-cards" className="obsidian-card p-4 sm:p-5 space-y-3.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2 className="text-sm font-medium text-zinc-200 flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-emerald-400" />
             Aktívne DCA aktíva ({dcaHoldings.length})
           </h2>
-          <span className="text-[11px] text-zinc-500">Bez 4 aktív Trezoru</span>
+          <span className="text-[11px] text-zinc-500">WACB · TP1–TP3 · Rozklad stavov · 5F skóre</span>
         </div>
 
-        <div className="divide-y divide-white/[0.05] rounded-xl bg-white/[0.025] border border-white/[0.06] overflow-hidden">
-          {dcaHoldings.map((row) => (
-            <div key={row.asset.symbol} className="p-3.5 hover:bg-white/[0.025] transition space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#080C17] border border-white/[0.08] flex items-center justify-center shrink-0 text-[11px] font-semibold text-zinc-200 data-value">
-                    {row.asset.symbol.slice(0, 4)}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-sm font-semibold text-white">{row.asset.symbol}</span>
-                      <NetworkBadge network={row.asset.network} />
-                      <span className="text-[10px] text-zinc-500">{row.asset.category}</span>
+        <div className="space-y-3">
+          {dcaHoldings.map((row) => {
+            const sym = row.asset.symbol;
+            const analytics = computeAssetCardAnalytics({
+              row,
+              transactions,
+              market,
+              custody,
+              leverage,
+              noSellLock: cycle.noSellLock,
+            });
+            const breakdownVisible = Boolean(openBreakdown[sym]);
+            const fiveFactorVisible = Boolean(openFiveFactor[sym]);
+            const overheatColor =
+              analytics.overheatScore >= 70
+                ? 'bg-rose-400'
+                : analytics.overheatScore >= 45
+                  ? 'bg-amber-400'
+                  : 'bg-emerald-400';
+
+            return (
+              <article
+                key={sym}
+                data-testid={`asset-card-${sym}`}
+                className="rounded-2xl bg-[#111620] border border-white/[0.06] p-3.5 sm:p-4 space-y-3"
+              >
+                {/* Row 1: Symbol + Network + Live Price + Value / Weight */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-[#080C17] border border-white/[0.08] flex items-center justify-center shrink-0 text-[11px] font-semibold text-zinc-200 data-value">
+                      {sym.slice(0, 4)}
                     </div>
-                    <p className="text-[11px] text-zinc-400 data-value mt-0.5 truncate">
-                      {row.quantity.toLocaleString('sk-SK', {
-                        maximumFractionDigits: row.asset.symbol === 'BTC' ? 6 : 4,
-                      })}{' '}
-                      ks · {formatPriceUsd(row.priceUsd)}
-                      {row.avgCostUsd !== null && (
-                        <span className="text-zinc-500"> · Priem. {formatPriceUsd(row.avgCostUsd)}</span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-sm font-semibold text-white">{sym}</span>
+                        <NetworkBadge network={row.asset.network} />
+                        <span className="text-[10px] text-zinc-500">{row.asset.category}</span>
+                      </div>
+                      <p className="text-[11px] text-zinc-400 data-value mt-0.5">
+                        {formatQtyCompact(sym, row.quantity)} ks · {formatPriceUsd(row.priceUsd)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <p className="text-sm font-semibold text-white data-value">
+                      {formatUsd(row.valueUsd, 2)}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 data-value mt-0.5">
+                      Váha {row.shareOfDcaPct.toFixed(1)} %
+                      {analytics.tpLadder.currentGainPct !== null && (
+                        <span
+                          className={
+                            analytics.tpLadder.currentGainPct >= 0
+                              ? ' text-emerald-400'
+                              : ' text-rose-400'
+                          }
+                        >
+                          {' '}· {formatPct(analytics.tpLadder.currentGainPct, 1, true)}
+                        </span>
                       )}
                     </p>
                   </div>
                 </div>
 
-                <div className="text-right shrink-0">
-                  <p className="text-sm font-semibold text-white data-value">
-                    {formatUsd(row.valueUsd, 2)}
-                  </p>
-                  <p className="text-[11px] text-zinc-400 data-value mt-0.5">
-                    {row.shareOfDcaPct.toFixed(1)} %
-                    {row.pnlUsdPct !== null && (
-                      <span className={row.pnlUsdPct >= 0 ? ' text-emerald-400' : ' text-rose-400'}>
-                        {' '}· {formatPct(row.pnlUsdPct, 1, true)}
+                {/* Row 2: Overheat (0-100) Mini-Bar + WACB */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                  <div className="rounded-xl bg-[#0B0F17] border border-white/[0.05] px-3 py-2 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-zinc-400">Overheat (0–100)</span>
+                      <span className="font-semibold text-white data-value">
+                        {analytics.overheatScore} / 100
                       </span>
-                    )}
-                    {row.asset.portfolioCapPct ? ` / ${row.asset.portfolioCapPct} %` : ''}
-                  </p>
-                </div>
-              </div>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${overheatColor}`}
+                        style={{ width: `${analytics.overheatScore}%` }}
+                      />
+                    </div>
+                  </div>
 
-              {row.asset.symbol !== 'BTC' && (
-                <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400 pt-2 border-t border-white/[0.05] flex-wrap">
-                  <span>
-                    Výkon vs. BTC:{' '}
-                    <strong
-                      className={`data-value ${
-                        row.gainVsBtcPct === null
-                          ? 'text-zinc-500'
-                          : row.gainVsBtcPct >= 0
-                            ? 'text-emerald-400'
-                            : 'text-rose-400'
-                      }`}
-                    >
-                      {formatPct(row.gainVsBtcPct, 1, true)}
-                    </strong>
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span className="data-value text-zinc-500">
-                      2Y perc.: {row.altBtcPercentile2y !== null ? `${row.altBtcPercentile2y.toFixed(0)}.` : '—'}
+                  <div className="rounded-xl bg-[#0B0F17] border border-white/[0.05] px-3 py-2 flex items-center justify-between gap-2">
+                    <span className="text-zinc-400">WACB (Priem. nákup)</span>
+                    <span className="font-semibold text-white data-value">
+                      {analytics.tpLadder.wacbUsd ? formatPriceUsd(analytics.tpLadder.wacbUsd) : '—'}
                     </span>
-                    {STAKING_YIELD_SYMBOLS.has(row.asset.symbol) && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenStakingModal(row.asset.symbol)}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/28 text-emerald-300 font-medium transition"
-                      >
-                        <PlusCircle className="w-3 h-3" />
-                        Staking výnos
-                      </button>
-                    )}
                   </div>
                 </div>
-              )}
-            </div>
-          ))}
+
+                {/* Row 3: Automatic Take-Profit Ladder (TP1 +15%, TP2 +30%, TP3 +50%) + Lock & Rotation Pills */}
+                <div className="rounded-xl bg-[#0B0F17] border border-white/[0.05] p-3 space-y-2">
+                  <div className="grid grid-cols-3 gap-1.5 text-center text-[11px] data-value">
+                    <div className="rounded-lg bg-[#111620] border border-white/[0.05] px-2 py-1.5">
+                      <span className="text-[10px] text-zinc-400 block">TP1 (+15 %)</span>
+                      <strong className="text-emerald-300">
+                        {analytics.tpLadder.tp1Usd ? formatPriceUsd(analytics.tpLadder.tp1Usd) : '—'}
+                      </strong>
+                    </div>
+                    <div className="rounded-lg bg-[#111620] border border-white/[0.05] px-2 py-1.5">
+                      <span className="text-[10px] text-zinc-400 block">TP2 (+30 %)</span>
+                      <strong className="text-sky-300">
+                        {analytics.tpLadder.tp2Usd ? formatPriceUsd(analytics.tpLadder.tp2Usd) : '—'}
+                      </strong>
+                    </div>
+                    <div className="rounded-lg bg-[#111620] border border-white/[0.05] px-2 py-1.5">
+                      <span className="text-[10px] text-zinc-400 block">TP3 (+50 %)</span>
+                      <strong className="text-amber-300">
+                        {analytics.tpLadder.tp3Usd ? formatPriceUsd(analytics.tpLadder.tp3Usd) : '—'}
+                      </strong>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1.5 flex-wrap text-[10px]">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium ${
+                        analytics.tpLadder.tpLocked
+                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/28'
+                          : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                      }`}
+                    >
+                      <Lock className="w-2.5 h-2.5 shrink-0" />
+                      {analytics.tpLadder.tpLockReasonSk}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-zinc-300 font-medium">
+                      {analytics.tpLadder.rotationTargetSk}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Row 4: Collapsible State Breakdown ("Rozklad stavov") — Clean Non-Overlapping Header with "Upraviť" */}
+                <div className="rounded-xl bg-[#0B0F17] border border-white/[0.05] overflow-hidden">
+                  <div className="px-3 py-2 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenBreakdown((prev) => ({ ...prev, [sym]: !prev[sym] }))
+                      }
+                      className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 hover:text-white min-w-0 text-left"
+                    >
+                      {breakdownVisible ? (
+                        <ChevronUp className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      )}
+                      <span className="truncate">Rozklad stavov</span>
+                    </button>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {STAKING_YIELD_SYMBOLS.has(sym) && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenStakingModal(sym)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/28 text-emerald-300 text-[10px] font-medium transition"
+                        >
+                          <PlusCircle className="w-3 h-3 shrink-0" />
+                          <span>Výnos</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid={`edit-state-btn-${sym}`}
+                        onClick={onOpenManualEntry}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-200 text-[10px] font-medium transition"
+                      >
+                        <Pencil className="w-3 h-3 shrink-0" />
+                        <span>Upraviť</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {breakdownVisible && (
+                    <div className="px-3 pb-3 pt-1.5 border-t border-white/[0.05] space-y-2">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] data-value">
+                        <div className="rounded-lg bg-[#111620] p-2">
+                          <span className="text-[10px] text-zinc-400 block font-sans">Liquid (Voľné)</span>
+                          <strong className="text-white">
+                            {formatQtyCompact(sym, analytics.stateBreakdown.liquidQty)}
+                          </strong>
+                        </div>
+                        <div className="rounded-lg bg-[#111620] p-2">
+                          <span className="text-[10px] text-zinc-400 block font-sans">Staked (Delegované)</span>
+                          <strong className="text-teal-300">
+                            {formatQtyCompact(sym, analytics.stateBreakdown.stakedQty)}
+                          </strong>
+                        </div>
+                        <div className="rounded-lg bg-[#111620] p-2">
+                          <span className="text-[10px] text-zinc-400 block font-sans">Collateral (Zábezpeka)</span>
+                          <strong className="text-sky-300">
+                            {formatQtyCompact(sym, analytics.stateBreakdown.collateralQty)}
+                          </strong>
+                        </div>
+                        <div className="rounded-lg bg-[#111620] p-2">
+                          <span className="text-[10px] text-zinc-400 block font-sans">Borrow (Dlh / Margin)</span>
+                          <strong className="text-rose-300">
+                            {formatQtyCompact(sym, analytics.stateBreakdown.borrowQty)}
+                          </strong>
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-zinc-500 data-value">
+                        Celkom = Voľné + Delegované + Zábezpeka − Dlh ={' '}
+                        <strong className="text-zinc-200">
+                          {formatQtyCompact(sym, analytics.stateBreakdown.netTotalQty)} {sym}
+                        </strong>
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Row 5: Compact Collapsible 5-Factor Score */}
+                <div className="rounded-xl bg-[#0B0F17] border border-white/[0.05] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenFiveFactor((prev) => ({ ...prev, [sym]: !prev[sym] }))
+                    }
+                    className="w-full px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-medium text-zinc-300 hover:text-white"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      {fiveFactorVisible ? (
+                        <ChevronUp className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      )}
+                      <span>5-faktorové skóre</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08] text-[10px] font-semibold text-emerald-300 data-value">
+                      {analytics.fiveFactorAvg} / 100
+                    </span>
+                  </button>
+
+                  {fiveFactorVisible && (
+                    <div className="px-3 pb-3 pt-1.5 border-t border-white/[0.05] space-y-1.5">
+                      {analytics.fiveFactors.map((factor) => (
+                        <div
+                          key={factor.labelSk}
+                          className="flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <span className="text-zinc-300 truncate">{factor.labelSk}</span>
+                          <div className="flex items-center gap-2 shrink-0 data-value">
+                            <span className="text-[10px] text-zinc-500">{factor.detailSk}</span>
+                            <span className="w-10 text-right font-semibold text-white">
+                              {factor.score}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       </section>
     </div>

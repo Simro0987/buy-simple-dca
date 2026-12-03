@@ -16,8 +16,16 @@ import {
   Sparkles,
   Wallet,
 } from 'lucide-react';
-import type { AiBriefingRow, AssetNetwork as NetworkId, MarketCache, SystemState } from '@/lib/advisorAssets';
+import type {
+  AdvisorSymbol,
+  AdvisorTransaction,
+  AiBriefingRow,
+  AssetNetwork as NetworkId,
+  MarketCache,
+  SystemState,
+} from '@/lib/advisorAssets';
 import { getMarketCacheTimestamp } from '@/lib/advisorMarketSync';
+import { computeSmartVsPlainDca, computeStakingAndLevels } from '@/lib/portfolioAnalytics';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import type { CapitulationEngineResult } from '@/lib/capitulationEngine';
 import type { ScoringEngineResult } from '@/lib/scoringEngine';
@@ -38,6 +46,8 @@ import { NewsRadarCard } from '@/components/advisor/NewsRadarCard';
 interface Props {
   systemState: SystemState;
   market: MarketCache | null;
+  transactions: AdvisorTransaction[];
+  activeDcaSymbols: AdvisorSymbol[];
   isStale: boolean;
   syncError: string | null;
   weeklyBudgetUsd: number;
@@ -91,10 +101,13 @@ const ZONE_GLOW_CLASSES: Record<CycleEvaluationResult['zone']['tone'], string> =
 };
 
 type NetworkFilterTab = 'ALL' | 'ARBITRUM' | 'SOLANA';
+type AllocationMode = 'ALL' | 'BTC_ONLY';
 
 export function AdvisorScreen({
   systemState,
   market,
+  transactions,
+  activeDcaSymbols,
   isStale,
   syncError,
   weeklyBudgetUsd,
@@ -129,6 +142,8 @@ export function AdvisorScreen({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [budgetText, setBudgetText] = useState<string>(String(weeklyBudgetUsd));
   const [networkTab, setNetworkTab] = useState<NetworkFilterTab>('ALL');
+  const [allocationMode, setAllocationMode] = useState<AllocationMode>('ALL');
+  const [expandedSitoSymbol, setExpandedSitoSymbol] = useState<string | null>(null);
 
   const handleBudgetInput = (raw: string) => {
     setBudgetText(raw);
@@ -190,27 +205,79 @@ export function AdvisorScreen({
 
   const sBtcMarkerPct = Math.max(0, Math.min(100, cycle.sBtc));
 
+  // Phase 4.12: Effective orders applying 1-click ALL / BTC ONLY toggle without mutating engine math
+  const effectiveOrders = useMemo(() => {
+    if (allocationMode === 'ALL' || execution.orders.length === 0) return execution.orders;
+    const btcBase =
+      execution.orders.find((o) => o.asset.symbol === 'BTC') ?? execution.orders[0];
+    if (!btcBase) return [];
+    const totalDeploy = execution.effectiveDeployUsd;
+    const marketRatio = btcBase.totalUsd > 0 ? btcBase.marketUsd / btcBase.totalUsd : 0.6;
+    const marketUsd = Number((totalDeploy * marketRatio).toFixed(2));
+    const limitUsd = Number(Math.max(0, totalDeploy - marketUsd).toFixed(2));
+    return [
+      {
+        ...btcBase,
+        normalizedWeightPct: 100,
+        totalUsd: Number(totalDeploy.toFixed(2)),
+        marketUsd,
+        limitUsd,
+      },
+    ];
+  }, [allocationMode, execution.orders, execution.effectiveDeployUsd]);
+
+  const pausedAltcoins = useMemo(
+    () => scoring.assets.filter((row) => row.asset.symbol !== 'BTC' && row.dynamicWeightPct <= 0),
+    [scoring.assets],
+  );
+
+  // Krok 0 Macro Reflow into CORE (BTC): estimate redirected USD from paused Satellite / High-Beta
+  const btcUnder200wSma = Boolean(
+    market?.btc_price_usd &&
+      market?.btc_200w_sma &&
+      market.btc_price_usd < market.btc_200w_sma,
+  );
+  const krok0ReflowUsd = useMemo(() => {
+    if (!btcUnder200wSma && pausedAltcoins.length === 0) return 0;
+    const btcOrder = effectiveOrders.find((o) => o.asset.symbol === 'BTC');
+    if (!btcOrder) return 0;
+    const baselineCoreShare = 0.6;
+    const reflow = Math.max(0, btcOrder.totalUsd - execution.effectiveDeployUsd * baselineCoreShare);
+    return Number(reflow.toFixed(2));
+  }, [btcUnder200wSma, pausedAltcoins.length, effectiveOrders, execution.effectiveDeployUsd]);
+
+  const smartVsPlain = useMemo(
+    () =>
+      computeSmartVsPlainDca({
+        transactions,
+        market,
+        portfolio,
+        activeSymbols: activeDcaSymbols,
+      }),
+    [transactions, market, portfolio, activeDcaSymbols],
+  );
+
   const networkTotalsMap = useMemo(() => {
     const map: Record<'ARBITRUM' | 'SOLANA', number> = {
       ARBITRUM: 0,
       SOLANA: 0,
     };
-    for (const o of execution.orders) {
+    for (const o of effectiveOrders) {
       const effNet: NetworkId = o.redirectedToSusds ? 'ARBITRUM' : o.asset.network;
       const bucket: 'ARBITRUM' | 'SOLANA' = effNet === 'ARBITRUM' ? 'ARBITRUM' : 'SOLANA';
       map[bucket] += o.totalUsd;
     }
     return map;
-  }, [execution.orders]);
+  }, [effectiveOrders]);
 
   const visibleOrders = useMemo(() => {
-    if (networkTab === 'ALL') return execution.orders;
-    return execution.orders.filter((o) => {
+    if (networkTab === 'ALL') return effectiveOrders;
+    return effectiveOrders.filter((o) => {
       const effNet: NetworkId = o.redirectedToSusds ? 'ARBITRUM' : o.asset.network;
       const bucket: 'ARBITRUM' | 'SOLANA' = effNet === 'ARBITRUM' ? 'ARBITRUM' : 'SOLANA';
       return bucket === networkTab;
     });
-  }, [execution.orders, networkTab]);
+  }, [effectiveOrders, networkTab]);
 
   return (
     <div className="space-y-5">
@@ -933,17 +1000,75 @@ export function AdvisorScreen({
       </section>
 
       {/* 5. INSTITUTIONAL WEEKLY EXECUTION TICKETS (Týždenné nákupné príkazy) */}
-      <section className="lg:col-span-8 obsidian-card p-5 space-y-4">
+      <section className="lg:col-span-8 obsidian-card p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2 className="text-sm font-medium text-zinc-200 flex items-center gap-2">
-            <Wallet className="w-4 h-4 text-emerald-400" />
+            <Wallet className="w-4 h-4 text-emerald-400 shrink-0" />
             Týždenné nákupné príkazy
           </h2>
-          {scoring.coreBtcFloorEnforced && (
-            <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-amber-500/12 text-amber-300 border border-amber-500/28">
-              100 % Core BTC podlaha
-            </span>
-          )}
+
+          {/* Phase 4.12: Clean 1-click ALL / BTC ONLY Mode Toggle */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {scoring.coreBtcFloorEnforced && (
+              <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-amber-500/12 text-amber-300 border border-amber-500/28">
+                100 % Core BTC podlaha
+              </span>
+            )}
+            <div
+              data-testid="allocation-mode-toggle"
+              className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#111620] border border-white/[0.08]"
+            >
+              <button
+                type="button"
+                onClick={() => setAllocationMode('ALL')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                  allocationMode === 'ALL'
+                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    : 'text-zinc-400 border border-transparent hover:text-zinc-200'
+                }`}
+              >
+                ALL
+              </button>
+              <button
+                type="button"
+                onClick={() => setAllocationMode('BTC_ONLY')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                  allocationMode === 'BTC_ONLY'
+                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
+                    : 'text-zinc-400 border border-transparent hover:text-zinc-200'
+                }`}
+              >
+                BTC ONLY
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Phase 4.12: Compact 5-step Tok kapitálu (A -> E) Pipeline Strip (Flex-Wrap Safe at 390px) */}
+        <div
+          data-testid="capital-flow-strip"
+          className="rounded-xl bg-[#111620] border border-white/[0.06] px-3 py-2 flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-300"
+        >
+          <span className="font-semibold text-zinc-400 mr-1">Tok kapitálu (A→E):</span>
+          <span className="px-2 py-0.5 rounded-md bg-white/[0.05] data-value">
+            A. {formatUsd(weeklyBudgetUsd, 0)}
+          </span>
+          <span className="text-zinc-600">→</span>
+          <span className="px-2 py-0.5 rounded-md bg-white/[0.05]">
+            B. {allocationMode === 'BTC_ONLY' ? '100% BTC' : execution.modeLabelSk}
+          </span>
+          <span className="text-zinc-600">→</span>
+          <span className="px-2 py-0.5 rounded-md bg-white/[0.05]">
+            C. {allocationMode === 'BTC_ONLY' ? 'Core' : 'Core/Sat/HB'}
+          </span>
+          <span className="text-zinc-600">→</span>
+          <span className="px-2 py-0.5 rounded-md bg-white/[0.05] data-value">
+            D. {effectiveOrders.length} aktív
+          </span>
+          <span className="text-zinc-600">→</span>
+          <span className="px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-300">
+            E. MKT/LMT
+          </span>
         </div>
 
         {/* Clean Segmented Network Tabs (Všetky / Arbitrum One / Solana) with exact USD totals */}
@@ -1059,6 +1184,19 @@ export function AdvisorScreen({
                     </div>
                   </div>
 
+                  {/* Phase 4.12: Visible Krok 0 Reflow Banner on CORE (BTC) when altcoins are paused */}
+                  {order.asset.symbol === 'BTC' && !order.redirectedToSusds && krok0ReflowUsd > 0 && (
+                    <div
+                      data-testid="krok0-reflow-banner"
+                      className="rounded-xl bg-emerald-500/[0.09] border border-emerald-500/28 px-3 py-2 text-[11px] font-medium text-emerald-200 flex items-center gap-2"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>
+                        +{formatUsd(krok0ReflowUsd, 2)} presmerované zo Satelitov / High-Beta do CORE (BTC)
+                      </span>
+                    </div>
+                  )}
+
                   {/* Dynamic 67/33 BTC Custody Splitter Hint */}
                   {btcSplit && (
                     <div className="rounded-xl bg-sky-400/[0.08] border border-sky-400/20 px-3 py-2 flex items-center justify-between gap-2 flex-wrap text-[11px] text-sky-200">
@@ -1081,6 +1219,38 @@ export function AdvisorScreen({
                       <span>ČAKÁ NA OTVORENIE NASDAQ/NYSE (15:30 – 22:00 CET)</span>
                     </div>
                   )}
+
+                  {/* Phase 4.12: Concise Prečo limit?, S1 Support / R1 Resist & Kde stakovať */}
+                  {(() => {
+                    const hints = computeStakingAndLevels({
+                      symbol: order.asset.symbol,
+                      spotPriceUsd: order.spotPriceUsd,
+                      limitPriceUsd: order.limitPriceUsd,
+                      market,
+                    });
+                    return (
+                      <div className="rounded-xl bg-[#0B0F17] border border-white/[0.05] px-3 py-2 space-y-1.5 text-[11px]">
+                        <p className="text-zinc-400 leading-snug">
+                          <strong className="text-zinc-200">Prečo limit?</strong> {hints.whyLimitSk}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] data-value">
+                          {hints.supportS1Usd !== null && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
+                              S1 Support: {formatPriceUsd(hints.supportS1Usd)}
+                            </span>
+                          )}
+                          {hints.resistR1Usd !== null && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-300">
+                              R1 Resist: {formatPriceUsd(hints.resistR1Usd)}
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 rounded-full bg-sky-500/10 border border-sky-400/25 text-sky-300 font-sans">
+                            Kde stakovať: {hints.venueSk}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Body: Institutional 2-Column Split — Market vs 7D Limit */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1201,6 +1371,101 @@ export function AdvisorScreen({
                 Vyradené pod min. objednávkou ($15 / $25 PROXY): {execution.droppedAssetsSk.join(', ')}.
               </p>
             )}
+
+            {/* Phase 4.12: Compact Collapsed Paused Altcoins with Expandable Sito (Krok 0–2) */}
+            {allocationMode === 'ALL' && pausedAltcoins.length > 0 && (
+              <div data-testid="paused-altcoins-compact" className="pt-2 border-t border-white/[0.06] space-y-1.5">
+                <p className="text-[11px] font-medium text-zinc-400">
+                  Pozastavené altcoiny → presmerované do CORE (BTC) ({pausedAltcoins.length})
+                </p>
+                <div className="space-y-1.5">
+                  {pausedAltcoins.map((row) => {
+                    const isExpanded = expandedSitoSymbol === row.asset.symbol;
+                    const m = market?.payload?.assets?.[row.asset.symbol];
+                    return (
+                      <div
+                        key={row.asset.symbol}
+                        className="rounded-xl bg-[#111620] border border-white/[0.05] overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedSitoSymbol(isExpanded ? null : row.asset.symbol)
+                          }
+                          className="w-full px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-white/[0.02] transition"
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <strong className="text-zinc-200">{row.asset.symbol}</strong>
+                            <span className="text-[11px] text-zinc-500 truncate">
+                              · Pozastavené → presmerované do BTC
+                            </span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[10px] text-sky-300 shrink-0">
+                            <span>Sito (Krok 0–2)</span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </span>
+                        </button>
+                        {isExpanded && (
+                          <div className="px-3 pb-2.5 pt-1.5 border-t border-white/[0.05] text-[11px] text-zinc-400 space-y-1">
+                            <p>
+                              <strong className="text-zinc-200">Krok 0 (Makro brána):</strong>{' '}
+                              {btcUnder200wSma
+                                ? 'BTC pod 200W SMA — kapitál presmerovaný do CORE BTC.'
+                                : 'Makro brána otvorená.'}
+                            </p>
+                            <p>
+                              <strong className="text-zinc-200">Krok 1 (Skóre &amp; Value-Trap):</strong>{' '}
+                              Skóre {row.rawScore.toFixed(0)} · 7D {formatPct(m?.change_7d_pct, 1, true)} ·{' '}
+                              {row.blockedReasonSk || 'Pod váhovým prahom tohto týždňa.'}
+                            </p>
+                            <p>
+                              <strong className="text-zinc-200">Krok 2 (Cap &amp; Sieť):</strong>{' '}
+                              Aktuálny podiel {row.currentSharePct.toFixed(1)} %
+                              {row.asset.portfolioCapPct ? ` / strop ${row.asset.portfolioCapPct} %` : ''}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Phase 4.12: Smart DCA vs Plain DCA Compact Card alongside 100% BTC Benchmark */}
+            <div
+              data-testid="advisor-smart-vs-plain"
+              className="obsidian-tile p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+            >
+              <div>
+                <p className="font-semibold text-zinc-100">Smart DCA vs. Plain DCA</p>
+                <p className="text-[11px] text-zinc-400">
+                  {smartVsPlain.hasData
+                    ? `Porovnanie po ${smartVsPlain.weeklyRecordsCount} týždenných záznamoch oproti naivnému rovnakému DCA.`
+                    : 'Zobrazí sa automaticky po zapísaní prvého týždenného nákupu.'}
+                </p>
+              </div>
+              {smartVsPlain.hasData && (
+                <div className="flex items-center gap-2 data-value shrink-0">
+                  <span className="text-zinc-300">{formatUsd(smartVsPlain.smartDcaValueUsd, 0)}</span>
+                  <span className="text-zinc-500">vs</span>
+                  <span className="text-zinc-400">{formatUsd(smartVsPlain.plainDcaValueUsd, 0)}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                      smartVsPlain.smartAdvantageUsd >= 0
+                        ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
+                        : 'bg-rose-500/12 text-rose-300 border-rose-500/30'
+                    }`}
+                  >
+                    {formatPct(smartVsPlain.smartAdvantagePct, 1, true)}
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
         )}
 

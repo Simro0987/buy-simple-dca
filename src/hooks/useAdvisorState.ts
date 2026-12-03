@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
+import { evaluateLimitAutoFills } from '@/lib/limitAutoFill';
+import { fetchCompoundV3ArbitrumBorrowApy } from '@/lib/defiBrain';
 import { useAuth } from '@/hooks/useAuth';
 import {
   ALL_DCA_ASSETS,
@@ -94,8 +97,9 @@ function makeUuid(): string {
 const db = supabase as any;
 
 export interface NetWorthVsInvestedPoint {
-  date: string;
+  date?: string;
   label: string;
+  createdAtIso?: string;
   netWorthUsd: number;
   investedUsd: number;
 }
@@ -166,10 +170,14 @@ export function useAdvisorState() {
     ),
   );
   const [loadingNewsRadar, setLoadingNewsRadar] = useState(false);
+  const [compoundUsdcBorrowApy, setCompoundUsdcBorrowApy] = useState<number | null>(null);
 
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
+    void fetchCompoundV3ArbitrumBorrowApy().then((apy) => {
+      if (mountedRef.current && apy !== null) setCompoundUsdcBorrowApy(apy);
+    });
     return () => {
       mountedRef.current = false;
     };
@@ -509,6 +517,7 @@ export function useAdvisorState() {
         : `#${idx + 1}`;
       return {
         label,
+        createdAtIso: tx.created_at,
         investedUsd: Number(cumInvested.toFixed(2)),
         netWorthUsd: Number(netWorthUsd.toFixed(2)),
       };
@@ -569,6 +578,73 @@ export function useAdvisorState() {
     lastPatchSigRef.current = sig;
     void updateSystemState(cycle.statePatch);
   }, [cycle.statePatch, marketCache?.btc_price_usd, updateSystemState]);
+
+  // Phase 4.12: Automatic idempotent 7D Limit Auto-Fill on live price sync / app open
+  const autoFillLockRef = useRef<string>('');
+  useEffect(() => {
+    if (!marketCache?.btc_price_usd || limitOrders.length === 0) return;
+    const openOrders = limitOrders.filter((o) => o.status === 'OPEN');
+    if (openOrders.length === 0) return;
+
+    const livePricesUsd: Partial<Record<AdvisorSymbol, number>> = {
+      BTC: marketCache.btc_price_usd,
+    };
+    for (const [sym, m] of Object.entries(marketCache.payload?.assets ?? {})) {
+      if (m?.price_usd && m.price_usd > 0) livePricesUsd[sym as AdvisorSymbol] = m.price_usd;
+    }
+
+    const res = evaluateLimitAutoFills({
+      limitOrders,
+      livePricesUsd,
+      btcPriceUsd: marketCache.btc_price_usd,
+      existingTransactions: transactions,
+    });
+    if (res.matches.length === 0) return;
+
+    const sig = res.matches.map((m) => m.orderId).sort().join(',');
+    if (autoFillLockRef.current === sig) return;
+    autoFillLockRef.current = sig;
+
+    setLimitOrders(res.updatedLimitOrders);
+    writeLocal(storageKey(uid, 'limit_orders'), res.updatedLimitOrders);
+
+    const nextTxs = [...res.newTransactions, ...transactions];
+    setTransactions(nextTxs);
+    writeLocal(storageKey(uid, 'transactions'), nextTxs);
+
+    if (isSupabaseAuthed) {
+      for (const match of res.matches) {
+        void db
+          .from('limit_orders')
+          .update({ status: 'FILLED', filled_at: new Date().toISOString() })
+          .eq('id', match.orderId)
+          .eq('user_id', uid);
+      }
+      void db.from('transactions').insert(res.newTransactions.map((t) => ({ ...t, user_id: uid })));
+    }
+
+    if (res.addedDefiWbtcQty > 0) {
+      const nextWbtc = Number((systemState.defi_collateral_wbtc + res.addedDefiWbtcQty).toFixed(8));
+      void updateSystemState({
+        defi_collateral_wbtc: nextWbtc,
+        defi_initial_collateral_wbtc:
+          systemState.defi_initial_collateral_wbtc > 0 ? systemState.defi_initial_collateral_wbtc : nextWbtc,
+      });
+    }
+
+    for (const match of res.matches) {
+      toast.success(match.toastSk);
+    }
+  }, [
+    marketCache,
+    limitOrders,
+    transactions,
+    uid,
+    isSupabaseAuthed,
+    systemState.defi_collateral_wbtc,
+    systemState.defi_initial_collateral_wbtc,
+    updateSystemState,
+  ]);
 
   // ── Transaction CRUD ────────────────────────────────────────────────────
   const appendTransactions = useCallback(
@@ -1580,6 +1656,7 @@ export function useAdvisorState() {
     testingTelegram,
     telegramStatusMsg,
     activeDcaSymbols,
+    compoundUsdcBorrowApy,
     expiredOpenLimitsCount,
     benchmarkTimeSeries,
     netWorthVsInvestedSeries,
