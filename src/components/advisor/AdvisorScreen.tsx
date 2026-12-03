@@ -17,7 +17,7 @@ import {
   Sparkles,
   Wallet,
 } from 'lucide-react';
-import type { AiBriefingRow, MarketCache, NetworkId, SystemState } from '@/lib/advisorAssets';
+import type { AiBriefingRow, AssetNetwork as NetworkId, MarketCache, SystemState } from '@/lib/advisorAssets';
 import { getMarketCacheTimestamp } from '@/lib/advisorMarketSync';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import type { CapitulationEngineResult } from '@/lib/capitulationEngine';
@@ -30,9 +30,11 @@ import { computeBtcBuySplit } from '@/lib/leverageEngine';
 import type { SentinelSummary } from '@/lib/sentinelEngine';
 import type { DailyQuotaResult } from '@/lib/briefingSanitizer';
 import type { BriefingUnconfiguredPreview } from '@/hooks/useAdvisorState';
+import type { NewsRadarResponse } from '@/lib/newsRadar';
 import type { MarketBuyDraft } from '@/components/advisor/RecordMarketBuyModal';
 import { formatDateSk, formatPct, formatPriceUsd, formatUsd } from '@/components/advisor/formatters';
 import { CopyPill, NetworkBadge, formatDotDecimal } from '@/components/advisor/TerminalPrimitives';
+import { NewsRadarCard } from '@/components/advisor/NewsRadarCard';
 
 interface Props {
   systemState: SystemState;
@@ -54,6 +56,9 @@ interface Props {
   briefingUnconfigured: BriefingUnconfiguredPreview | null;
   generatingBriefing: boolean;
   briefingError: string | null;
+  newsRadar: NewsRadarResponse | null;
+  loadingNewsRadar: boolean;
+  onRefreshNewsRadar: () => Promise<unknown>;
   onGenerateBriefing: () => Promise<unknown>;
   onOpenMarketBuy: (draft: MarketBuyDraft) => void;
   onCreateLimitOrder: (params: {
@@ -86,7 +91,7 @@ const ZONE_GLOW_CLASSES: Record<CycleEvaluationResult['zone']['tone'], string> =
   red: 'from-rose-500/[0.09] via-transparent to-transparent',
 };
 
-type NetworkFilterTab = 'ALL' | NetworkId;
+type NetworkFilterTab = 'ALL' | 'ARBITRUM' | 'SOLANA';
 
 export function AdvisorScreen({
   systemState,
@@ -108,6 +113,9 @@ export function AdvisorScreen({
   briefingUnconfigured,
   generatingBriefing,
   briefingError,
+  newsRadar,
+  loadingNewsRadar,
+  onRefreshNewsRadar,
   onGenerateBriefing,
   onOpenMarketBuy,
   onCreateLimitOrder,
@@ -184,31 +192,24 @@ export function AdvisorScreen({
   const sBtcMarkerPct = Math.max(0, Math.min(100, cycle.sBtc));
 
   const networkTotalsMap = useMemo(() => {
-    const map: Record<NetworkId, number> = {
+    const map: Record<'ARBITRUM' | 'SOLANA', number> = {
       ARBITRUM: 0,
       SOLANA: 0,
-      HYPEREVM: 0,
-      NEAR: 0,
     };
     for (const o of execution.orders) {
       const effNet: NetworkId = o.redirectedToSusds ? 'ARBITRUM' : o.asset.network;
-      map[effNet] = (map[effNet] ?? 0) + o.totalUsd;
+      const bucket: 'ARBITRUM' | 'SOLANA' = effNet === 'ARBITRUM' ? 'ARBITRUM' : 'SOLANA';
+      map[bucket] += o.totalUsd;
     }
     return map;
   }, [execution.orders]);
-
-  const extraActiveNetworks = useMemo(() => {
-    const extra: NetworkId[] = [];
-    if (networkTotalsMap.HYPEREVM > 0) extra.push('HYPEREVM');
-    if (networkTotalsMap.NEAR > 0) extra.push('NEAR');
-    return extra;
-  }, [networkTotalsMap]);
 
   const visibleOrders = useMemo(() => {
     if (networkTab === 'ALL') return execution.orders;
     return execution.orders.filter((o) => {
       const effNet: NetworkId = o.redirectedToSusds ? 'ARBITRUM' : o.asset.network;
-      return effNet === networkTab;
+      const bucket: 'ARBITRUM' | 'SOLANA' = effNet === 'ARBITRUM' ? 'ARBITRUM' : 'SOLANA';
+      return bucket === networkTab;
     });
   }, [execution.orders, networkTab]);
 
@@ -228,89 +229,6 @@ export function AdvisorScreen({
           ))}
         </div>
       )}
-
-      {/* 1. LIVE TELEMETRY STRIP (8 compact obsidian pills) */}
-      <section
-        data-testid="advisor-status-pills"
-        aria-label="Živý stav trhu"
-        className="flex flex-wrap items-center gap-1.5"
-      >
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0F131A]/85 px-3 py-1.5 text-xs text-zinc-400">
-          <span>BTC cena</span>
-          <strong className="text-white font-semibold data-value">
-            {formatPriceUsd(market?.btc_price_usd)}
-          </strong>
-        </div>
-
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0F131A]/85 px-3 py-1.5 text-xs text-zinc-400">
-          <span>200W SMA</span>
-          <strong className="text-zinc-100 font-semibold data-value">
-            {formatPriceUsd(market?.btc_200w_sma)}
-          </strong>
-        </div>
-
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0F131A]/85 px-3 py-1.5 text-xs text-zinc-400">
-          <span>50D EMA</span>
-          <strong className="text-zinc-100 font-semibold data-value">
-            {formatPriceUsd(market?.btc_50d_ema)}
-          </strong>
-        </div>
-
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0F131A]/85 px-3 py-1.5 text-xs text-zinc-400">
-          <span>Fear &amp; Greed</span>
-          <strong className={`font-semibold data-value ${fearGreedToneClass}`}>
-            {fearGreedVal !== null ? `${fearGreedVal}/100` : '—'}
-          </strong>
-        </div>
-
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0F131A]/85 px-3 py-1.5 text-xs text-zinc-400">
-          <span>MSTR mNAV</span>
-          <strong className="text-zinc-100 font-semibold data-value">
-            {market?.mstr_mnav !== null && market?.mstr_mnav !== undefined
-              ? `${market.mstr_mnav.toFixed(2)}×`
-              : '—'}
-          </strong>
-        </div>
-
-        <div
-          className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium data-value ${aavePillClass}`}
-        >
-          {aaveApyVal !== null
-            ? `Aave APY: ${aaveApyVal.toFixed(1).replace('.', ',')} %`
-            : 'Aave APY: N/A'}
-        </div>
-
-        <div
-          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium ${
-            vault.solanaBridge.nasdaqOpen
-              ? 'border-emerald-500/28 bg-emerald-500/10 text-emerald-300'
-              : 'border-white/[0.08] bg-[#0F131A]/85 text-zinc-400'
-          }`}
-        >
-          <span
-            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-              vault.solanaBridge.nasdaqOpen ? 'bg-emerald-400' : 'bg-zinc-500'
-            }`}
-          />
-          <span>{vault.solanaBridge.nasdaqOpen ? 'NASDAQ OTVORENÁ' : 'NASDAQ ZATVORENÁ'}</span>
-        </div>
-
-        <div
-          className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold ${
-            dataPillState === 'OK'
-              ? 'border-emerald-500/30 bg-emerald-500/12 text-emerald-300'
-              : dataPillState === 'OLDER'
-                ? 'border-amber-500/35 bg-amber-500/12 text-amber-300'
-                : 'border-rose-500/35 bg-rose-500/12 text-rose-300'
-          }`}
-        >
-          {dataPillState === 'OK'
-            ? '✓ DÁTA OK'
-            : dataPillState === 'OLDER'
-              ? 'DÁTA STARŠIE'
-              : 'NEAKTUÁLNE DÁTA'}
-        </div>
-      </section>
 
       {/* Global API Sanity / Stale Warning */}
       {(syncError || isStale || market?.sanity_status === 'VERIFY_DATA') && (
@@ -334,8 +252,10 @@ export function AdvisorScreen({
         </div>
       )}
 
-      {/* 2. HERO CARD: BTC CYCLE TEPLOMER (S_BTC) */}
-      <section className="obsidian-card relative overflow-hidden p-4 sm:p-5 space-y-4">
+      {/* BENTO ROW 1: Asymmetric 12-Col Grid (Hero Teplomer 7 cols + Telemetry/Sentinel/AI 5 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      {/* 2. HERO CARD: BTC CYCLE TEPLOMER (S_BTC) — 7 Bento Columns */}
+      <section className="lg:col-span-7 obsidian-card relative overflow-hidden p-4 sm:p-5 space-y-4">
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b ${ZONE_GLOW_CLASSES[cycle.zone.tone]}`}
@@ -575,6 +495,100 @@ export function AdvisorScreen({
         </div>
       </section>
 
+      {/* RIGHT BENTO COLUMN (5 cols): Live Telemetry + Exploit Sentinel + AI Briefing */}
+      <div className="lg:col-span-5 space-y-4">
+        {/* LIVE TELEMETRY BENTO CARD (8 compact JetBrains Mono pills) */}
+        <section className="obsidian-card p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="obsidian-kicker">Živá telemetria trhu</p>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                dataPillState === 'OK'
+                  ? 'border-emerald-500/30 bg-emerald-500/12 text-emerald-300'
+                  : dataPillState === 'OLDER'
+                    ? 'border-amber-500/35 bg-amber-500/12 text-amber-300'
+                    : 'border-rose-500/35 bg-rose-500/12 text-rose-300'
+              }`}
+            >
+              {dataPillState === 'OK'
+                ? '✓ DÁTA OK'
+                : dataPillState === 'OLDER'
+                  ? 'DÁTA STARŠIE'
+                  : 'NEAKTUÁLNE DÁTA'}
+            </span>
+          </div>
+          <div
+            data-testid="advisor-status-pills"
+            aria-label="Živý stav trhu"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-400">
+              <span>BTC</span>
+              <strong className="text-white font-semibold data-value">
+                {formatPriceUsd(market?.btc_price_usd)}
+              </strong>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-400">
+              <span>200W SMA</span>
+              <strong className="text-zinc-100 font-semibold data-value">
+                {formatPriceUsd(market?.btc_200w_sma)}
+              </strong>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-400">
+              <span>50D EMA</span>
+              <strong className="text-zinc-100 font-semibold data-value">
+                {formatPriceUsd(market?.btc_50d_ema)}
+              </strong>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-400">
+              <span>F&amp;G</span>
+              <strong className={`font-semibold data-value ${fearGreedToneClass}`}>
+                {fearGreedVal !== null ? `${fearGreedVal}/100` : '—'}
+              </strong>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-400">
+              <span>MSTR mNAV</span>
+              <strong className="text-zinc-100 font-semibold data-value">
+                {market?.mstr_mnav !== null && market?.mstr_mnav !== undefined
+                  ? `${market.mstr_mnav.toFixed(2)}×`
+                  : '—'}
+              </strong>
+            </div>
+
+            <div
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium data-value ${aavePillClass}`}
+            >
+              {aaveApyVal !== null
+                ? `Aave APY: ${aaveApyVal.toFixed(1).replace('.', ',')} %`
+                : 'Aave APY: N/A'}
+            </div>
+
+            <div
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                vault.solanaBridge.nasdaqOpen
+                  ? 'border-emerald-500/28 bg-emerald-500/10 text-emerald-300'
+                  : 'border-white/[0.08] bg-white/[0.04] text-zinc-400'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  vault.solanaBridge.nasdaqOpen ? 'bg-emerald-400' : 'bg-zinc-500'
+                }`}
+              />
+              <span>{vault.solanaBridge.nasdaqOpen ? 'NASDAQ OTVORENÁ' : 'NASDAQ ZATVORENÁ'}</span>
+            </div>
+
+            <div className="inline-flex items-center gap-1 rounded-full border border-indigo-400/25 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-medium text-indigo-200 data-value">
+              <span>Páka cieľ:</span>
+              <strong>{leverage.targetLeverage.toFixed(2)}×</strong>
+            </div>
+          </div>
+        </section>
+
       {/* 3A. COLLAPSIBLE EXPLOIT SENTINEL CARD */}
       <section className="obsidian-card overflow-hidden">
         <button
@@ -809,9 +823,20 @@ export function AdvisorScreen({
           </div>
         )}
       </section>
+      </div>
+      </div>
 
+      {/* BENTO ROW 2: DEDICATED LIVE WORLD & CRYPTO NEWS RADAR (0 API KEYS) */}
+      <NewsRadarCard
+        newsRadar={newsRadar}
+        loading={loadingNewsRadar}
+        onRefresh={onRefreshNewsRadar}
+      />
+
+      {/* BENTO ROW 3: Asymmetric 12-Col Grid (Weekly Input 4 cols + Institutional Orders 8 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
       {/* 4. SINGLE NUMERIC WEEKLY INPUT (ZERO SLIDERS!) + BRAKE/BOOST */}
-      <section className="obsidian-card p-5 space-y-4">
+      <section className="lg:col-span-4 obsidian-card p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <label htmlFor="weekly-dca-input" className="text-sm font-medium text-zinc-200">
             Vklad na tento týždeň ($)
@@ -885,7 +910,7 @@ export function AdvisorScreen({
       </section>
 
       {/* 5. INSTITUTIONAL WEEKLY EXECUTION TICKETS (Týždenné nákupné príkazy) */}
-      <section className="obsidian-card p-5 space-y-4">
+      <section className="lg:col-span-8 obsidian-card p-5 space-y-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2 className="text-sm font-medium text-zinc-200 flex items-center gap-2">
             <Wallet className="w-4 h-4 text-emerald-400" />
@@ -947,24 +972,6 @@ export function AdvisorScreen({
                 {formatUsd(networkTotalsMap.SOLANA, 0)}
               </span>
             </button>
-
-            {extraActiveNetworks.map((net) => (
-              <button
-                key={net}
-                type="button"
-                onClick={() => setNetworkTab(net)}
-                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition ${
-                  networkTab === net
-                    ? 'bg-amber-500/12 text-amber-300 border border-amber-500/30'
-                    : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
-                }`}
-              >
-                <span>{net === 'HYPEREVM' ? 'HyperEVM' : 'NEAR'}</span>
-                <span className="data-value text-[11px] opacity-90">
-                  {formatUsd(networkTotalsMap[net], 0)}
-                </span>
-              </button>
-            ))}
           </div>
         )}
 
@@ -1237,6 +1244,7 @@ export function AdvisorScreen({
           )}
         </div>
       </section>
+      </div>
     </div>
   );
 }

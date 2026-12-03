@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
-import type { NetworkId } from '@/lib/advisorAssets';
+import type { AssetNetwork as NetworkId } from '@/lib/advisorAssets';
 
 interface CopyPillProps {
   /** Plain dot-decimal string (or exact payload) written to clipboard */
@@ -43,10 +43,10 @@ export function CopyPill({
       onClick={() => void handleCopy()}
       aria-label={ariaLabel ?? `${label}: ${valueToCopy}`}
       data-copy-value={valueToCopy}
-      className={`inline-flex items-center justify-center rounded-lg border font-medium transition-all duration-150 select-none ${sizeClass} ${
+      className={`inline-flex items-center justify-center rounded-full border font-medium transition-all duration-150 select-none ${sizeClass} ${
         copied
-          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-          : 'bg-[#111620] hover:bg-white/[0.06] border-white/[0.08] hover:border-white/[0.16] text-zinc-300 hover:text-white'
+          ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.22)]'
+          : 'bg-white/[0.06] hover:bg-emerald-500/15 border-white/10 hover:border-emerald-400/35 text-zinc-200 hover:text-emerald-200'
       } ${className}`}
     >
       {copied ? (

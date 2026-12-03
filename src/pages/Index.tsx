@@ -90,7 +90,7 @@ export default function Index() {
   };
 
   return (
-    <div className="min-h-screen bg-[#07090D] text-zinc-100 overflow-x-hidden pb-24 lg:pb-12">
+    <div className="min-h-screen bg-transparent text-zinc-100 overflow-x-hidden pb-24 lg:pb-12">
       {/* Responsive Left Sidebar (Mobile Slide-Over Drawer + Desktop Fixed 248px Collapsible) */}
       <AdvisorSidebar
         activeTab={activeTab}
@@ -117,10 +117,10 @@ export default function Index() {
         }`}
       >
         {/* Clean Sticky Glass Top Bar */}
-        <header className="sticky top-0 z-30 bg-[#07090D]/80 backdrop-blur-xl border-b border-white/[0.06]">
+        <header className="sticky top-0 z-30 bg-[#050811]/82 backdrop-blur-xl border-b border-white/[0.07]">
           <div
             className={`${
-              activeTab === 'agents' ? 'max-w-5xl' : 'max-w-xl lg:max-w-4xl'
+              activeTab === 'agents' ? 'max-w-5xl' : 'max-w-xl lg:max-w-[1220px]'
             } mx-auto px-4 py-3 flex items-center justify-between gap-3`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
@@ -213,10 +213,10 @@ export default function Index() {
           </div>
         </header>
 
-        {/* Main Content Container (390px-safe, generous Wealthfolio breathing room, zero overflow) */}
+        {/* Main Content Container (390px-safe mobile + 12-col Desktop Bento Grid) */}
         <main
           className={`${
-            activeTab === 'agents' ? 'max-w-5xl' : 'max-w-xl lg:max-w-4xl'
+            activeTab === 'agents' ? 'max-w-5xl' : 'max-w-xl lg:max-w-[1220px]'
           } mx-auto px-4 pt-5`}
         >
         {advisor.loadingInitial && !advisor.marketCache ? (
@@ -247,6 +247,9 @@ export default function Index() {
                 briefingUnconfigured={advisor.briefingUnconfigured}
                 generatingBriefing={advisor.generatingBriefing}
                 briefingError={advisor.briefingError}
+                newsRadar={advisor.newsRadar}
+                loadingNewsRadar={advisor.loadingNewsRadar}
+                onRefreshNewsRadar={advisor.refreshNewsRadar}
                 onGenerateBriefing={advisor.generateBriefingNow}
                 onOpenMarketBuy={(draft) => setBuyDraft(draft)}
                 onCreateLimitOrder={async (params) => {
@@ -274,7 +277,24 @@ export default function Index() {
                 capitulation={advisor.capitulation}
                 leverage={advisor.leverage}
                 benchmarkSeries={advisor.benchmarkTimeSeries}
+                netWorthVsInvestedSeries={advisor.netWorthVsInvestedSeries}
                 btcPriceUsd={advisor.marketCache?.btc_price_usd ?? 0}
+                userWallets={advisor.userWallets}
+                syncingWallets={advisor.syncingWallets}
+                walletDrift={advisor.walletDrift}
+                onSyncWallets={async () => {
+                  const res = await advisor.syncWalletsNow();
+                  toast.success(`Synchronizácia dokončená (${res.length} peňaženiek).`);
+                  return res;
+                }}
+                onApplyLiveDefiSaver={async () => {
+                  await advisor.applyLiveDefiSaverData();
+                  toast.success('Živé Aave V3 DeFi Saver dáta boli aplikované do portfólia.');
+                }}
+                onReconcileDriftItem={async (item) => {
+                  await advisor.reconcileDriftItem(item);
+                  toast.success(`Rozdiel pre ${item.symbol} bol dorovnaný v denníku.`);
+                }}
                 onOpenSettings={() => setSettingsOpen(true)}
                 onOpenManualEntry={() => setManualEntryOpen(true)}
                 onOpenImportModal={() => setImportModalOpen(true)}
@@ -362,10 +382,10 @@ export default function Index() {
       </main>
       </div>
 
-      {/* Floating-feel Mobile 4-Tab Bottom Navigation Bar (< 1024px) */}
+      {/* Floating Glass Mobile 4-Tab Bottom Navigation Bar (< 1024px) */}
       <nav
         aria-label="Hlavná navigácia"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0A0D13]/92 backdrop-blur-xl border-t border-white/[0.06] nav-safe-bottom"
+        className="lg:hidden fixed bottom-2 inset-x-3 z-40 rounded-2xl bg-[#0C1220]/90 backdrop-blur-xl border border-white/[0.09] shadow-[0_8px_32px_rgba(0,0,0,0.55)] nav-safe-bottom"
       >
         <div className="max-w-xl mx-auto grid grid-cols-4 px-2 py-1.5">
           {(
@@ -433,11 +453,44 @@ export default function Index() {
         syncingSentinel={advisor.syncingSentinel}
         testingTelegram={advisor.testingTelegram}
         telegramStatusMsg={advisor.telegramStatusMsg}
+        vaultSecrets={advisor.vaultSecrets}
+        savingSecrets={advisor.savingSecrets}
+        secretsStatusMsg={advisor.secretsStatusMsg}
+        userWallets={advisor.userWallets}
+        syncingWallets={advisor.syncingWallets}
         onRunSentinelNow={async () => {
           await advisor.runSentinelNow();
           toast.success('Exploit Sentinel kontrola dokončená.');
         }}
         onTestTelegramNow={advisor.testTelegramNow}
+        onSaveVaultSecrets={async (updates) => {
+          const res = await advisor.saveVaultSecretsNow(updates);
+          toast.success('Kľúče boli šifrovane uložené.');
+          return res;
+        }}
+        onDeleteVaultSecret={async (key) => {
+          const res = await advisor.deleteVaultSecretNow(key);
+          toast.success('Kľúč bol odstránený.');
+          return res;
+        }}
+        onAddWallet={async (input) => {
+          const res = await advisor.addUserWallet(input);
+          if (res.ok && res.wallet) {
+            toast.success(`Read-Only peňaženka "${res.wallet.label}" bola pridaná.`);
+          } else if (res.errorSk) {
+            toast.error(res.errorSk);
+          }
+          return res;
+        }}
+        onDeleteWallet={async (id) => {
+          await advisor.deleteUserWallet(id);
+          toast.success('Peňaženka bola odstránená.');
+        }}
+        onSyncWalletsNow={async () => {
+          const res = await advisor.syncWalletsNow();
+          toast.success(`On-chain synchronizácia dokončená (${res.length} peňaženiek).`);
+          return res;
+        }}
         onToggleDcaSymbol={async (sym) => {
           await advisor.toggleActiveDcaSymbol(sym);
           toast.success(`Stav aktíva ${sym} bol upravený.`);

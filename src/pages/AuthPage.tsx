@@ -18,7 +18,7 @@ export default function AuthPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#07090D] flex items-center justify-center">
+      <div className="min-h-screen bg-[#050811] flex items-center justify-center">
         <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
       </div>
     );
@@ -66,7 +66,7 @@ export default function AuthPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#07090D] text-zinc-100 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-transparent text-zinc-100 flex items-center justify-center p-4">
       <div className="w-full max-w-sm obsidian-card p-6 sm:p-7 space-y-6">
         <div className="space-y-2 text-center">
           <div className="w-12 h-12 rounded-2xl bg-emerald-500/12 border border-emerald-500/28 flex items-center justify-center mx-auto shadow-[0_0_24px_-6px_rgba(16,185,129,0.45)]">

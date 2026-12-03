@@ -26,6 +26,23 @@ import {
   triggerTelegramAlert,
 } from '@/lib/advisorMarketSync';
 import type { ParsedImportRow } from '@/lib/portfolioImport';
+import {
+  computeWalletLedgerDrift,
+  syncWalletsReadOnly,
+  validatePublicWalletAddress,
+  type PortfolioDriftItem,
+  type UserWalletRow,
+  type WalletType,
+} from '@/lib/walletSync';
+import {
+  DEFAULT_VAULT_SECRETS_STATUS,
+  deleteVaultSecret,
+  fetchVaultSecretsStatus,
+  saveVaultSecrets,
+  type UpsertSecretsPayload,
+  type VaultSecretsStatus,
+} from '@/lib/aiProviderConfig';
+import { fetchLiveNewsRadar, type NewsRadarResponse } from '@/lib/newsRadar';
 import { evaluateBtcCycle } from '@/lib/cycleEngine';
 import { computeDynamicScores } from '@/lib/scoringEngine';
 import { buildWeeklyExecutionPlan } from '@/lib/executionEngine';
@@ -70,6 +87,13 @@ function makeUuid(): string {
 // Dynamic Supabase query helper for the advisor tables
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
+
+export interface NetWorthVsInvestedPoint {
+  date: string;
+  label: string;
+  netWorthUsd: number;
+  investedUsd: number;
+}
 
 export interface BriefingUnconfiguredPreview {
   macroShieldActive: boolean;
@@ -122,6 +146,19 @@ export function useAdvisorState() {
 
   const [testingTelegram, setTestingTelegram] = useState(false);
   const [telegramStatusMsg, setTelegramStatusMsg] = useState<string | null>(null);
+
+  // Phase 4.10: Read-Only Multi-Wallet, Dual AI Vault & Live News Radar
+  const [userWallets, setUserWallets] = useState<UserWalletRow[]>(() =>
+    readLocal<UserWalletRow[]>(storageKey(uid, 'user_wallets'), []),
+  );
+  const [syncingWallets, setSyncingWallets] = useState(false);
+  const [vaultSecrets, setVaultSecrets] = useState<VaultSecretsStatus>(DEFAULT_VAULT_SECRETS_STATUS);
+  const [savingSecrets, setSavingSecrets] = useState(false);
+  const [secretsStatusMsg, setSecretsStatusMsg] = useState<string | null>(null);
+  const [newsRadar, setNewsRadar] = useState<NewsRadarResponse | null>(() =>
+    readLocal<NewsRadarResponse | null>(storageKey(uid, 'news_radar'), null),
+  );
+  const [loadingNewsRadar, setLoadingNewsRadar] = useState(false);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -244,7 +281,7 @@ export function useAdvisorState() {
 
       if (isSupabaseAuthed) {
         try {
-          const [stateRes, txRes, limRes, mktRes, sentinelRes, briefingRes, tgRes] = await Promise.all([
+          const [stateRes, txRes, limRes, mktRes, sentinelRes, briefingRes, tgRes, walletsRes] = await Promise.all([
             db.from('system_state').select('*').eq('user_id', uid).maybeSingle(),
             db.from('transactions').select('*').eq('user_id', uid).order('created_at', { ascending: false }),
             db.from('limit_orders').select('*').eq('user_id', uid).order('created_at', { ascending: false }),
@@ -252,6 +289,7 @@ export function useAdvisorState() {
             db.from('protocol_alerts').select('*').order('checked_at', { ascending: false }).limit(12),
             db.from('ai_briefings').select('*').eq('user_id', uid).order('created_at', { ascending: false }).limit(15),
             db.from('alert_notifications_log').select('*').order('sent_at', { ascending: false }).limit(10),
+            db.from('user_wallets').select('*').eq('user_id', uid).order('created_at', { ascending: false }),
           ]);
 
           if (!cancelled && !stateRes.error && !txRes.error && !limRes.error) {
@@ -293,13 +331,35 @@ export function useAdvisorState() {
               setTelegramLogs(tgRes.data as AlertNotificationLogRow[]);
               writeLocal(storageKey(uid, 'telegram_logs'), tgRes.data);
             }
+            if (Array.isArray(walletsRes?.data)) {
+              setUserWallets(walletsRes.data as UserWalletRow[]);
+              writeLocal(storageKey(uid, 'user_wallets'), walletsRes.data);
+            }
           }
+          // Load masked encrypted vault status (never returns plaintext keys)
+          const secStatus = await fetchVaultSecretsStatus();
+          if (!cancelled) setVaultSecrets(secStatus);
         } catch {
           // Graceful local fallback
         }
       }
 
       if (!cancelled) setLoadingInitial(false);
+
+      // Load free live News Radar in background (zero API keys)
+      if (!cancelled) {
+        setLoadingNewsRadar(true);
+        fetchLiveNewsRadar()
+          .then((freshNews) => {
+            if (!cancelled && freshNews.items.length > 0) {
+              setNewsRadar(freshNews);
+              writeLocal(storageKey(uid, 'news_radar'), freshNews);
+            }
+          })
+          .finally(() => {
+            if (!cancelled) setLoadingNewsRadar(false);
+          });
+      }
 
       if (!cancelled && needsAutoRefreshOnOpen(loadedMarket)) {
         await syncMarket({
@@ -396,6 +456,82 @@ export function useAdvisorState() {
     }
     return buildBenchmarkTimeSeries(transactions, prices, systemState);
   }, [transactions, marketCache, systemState]);
+
+  // Phase 4.10: Dual-line "Celková hodnota vs. Vložený kapitál" series (derived strictly from real tx history)
+  const netWorthVsInvestedSeries = useMemo(() => {
+    const dcaTxs = [...transactions]
+      .filter((t) => (t.tx_type === 'BUY_DCA' || t.tx_type === 'BUY_LIMIT') && !isVaultAsset(t.asset_symbol))
+      .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+    if (dcaTxs.length < 2) return [];
+
+    const livePrices: Partial<Record<AdvisorSymbol, number>> = {};
+    if (marketCache?.btc_price_usd) livePrices.BTC = marketCache.btc_price_usd;
+    for (const [sym, m] of Object.entries(marketCache?.payload?.assets ?? {})) {
+      if (m?.price_usd && m.price_usd > 0) livePrices[sym as AdvisorSymbol] = m.price_usd;
+    }
+
+    let cumInvested = 0;
+    const qtyBySym: Partial<Record<AdvisorSymbol, number>> = {};
+    const lastSeenPx: Partial<Record<AdvisorSymbol, number>> = {};
+
+    const points = dcaTxs.map((tx, idx) => {
+      cumInvested += tx.total_usd;
+      qtyBySym[tx.asset_symbol] = (qtyBySym[tx.asset_symbol] ?? 0) + tx.quantity;
+      if (tx.price_usd > 0) lastSeenPx[tx.asset_symbol] = tx.price_usd;
+      if (tx.btc_price_at_tx > 0) lastSeenPx.BTC = tx.btc_price_at_tx;
+
+      const isFinal = idx === dcaTxs.length - 1;
+      let netWorthUsd = 0;
+      for (const [sym, q] of Object.entries(qtyBySym)) {
+        const px = isFinal
+          ? (livePrices[sym as AdvisorSymbol] ?? lastSeenPx[sym as AdvisorSymbol] ?? 0)
+          : (lastSeenPx[sym as AdvisorSymbol] ?? livePrices[sym as AdvisorSymbol] ?? 0);
+        netWorthUsd += (q ?? 0) * px;
+      }
+
+      const d = new Date(tx.created_at);
+      const label = Number.isFinite(d.getTime())
+        ? `${d.getDate()}.${d.getMonth() + 1}.`
+        : `#${idx + 1}`;
+      return {
+        label,
+        investedUsd: Number(cumInvested.toFixed(2)),
+        netWorthUsd: Number(netWorthUsd.toFixed(2)),
+      };
+    });
+
+    // Anchor final point with live net DCA equity so chart matches Hero Net Worth exactly
+    if (points.length > 0 && portfolio.benchmark.totalDcaUsd > 0) {
+      points[points.length - 1] = {
+        ...points[points.length - 1],
+        netWorthUsd: Number(portfolio.benchmark.totalDcaUsd.toFixed(2)),
+      };
+    }
+    return points;
+  }, [transactions, marketCache, portfolio.benchmark.totalDcaUsd]);
+
+  // Phase 4.10: On-Chain vs. Ledger Drift Detector
+  const walletDrift = useMemo(() => {
+    const ledgerQuantities: Partial<Record<AdvisorSymbol, number>> = {
+      BTC: portfolio.custody.coldStorageBtc + portfolio.custody.arbWbtc,
+    };
+    for (const h of portfolio.dcaHoldings) {
+      if (h.asset.symbol !== 'BTC') ledgerQuantities[h.asset.symbol] = h.quantity;
+    }
+    for (const [sym, qty] of Object.entries(portfolio.vaultQuantities)) {
+      if (typeof qty === 'number') ledgerQuantities[sym as AdvisorSymbol] = qty;
+    }
+    const pricesUsd: Partial<Record<AdvisorSymbol, number>> = {};
+    if (marketCache?.btc_price_usd) pricesUsd.BTC = marketCache.btc_price_usd;
+    for (const [sym, m] of Object.entries(marketCache?.payload?.assets ?? {})) {
+      if (m?.price_usd && m.price_usd > 0) pricesUsd[sym as AdvisorSymbol] = m.price_usd;
+    }
+    return computeWalletLedgerDrift({
+      wallets: userWallets,
+      ledgerQuantities,
+      pricesUsd,
+    });
+  }, [userWallets, portfolio.custody, portfolio.dcaHoldings, portfolio.vaultQuantities, marketCache]);
 
   const expiredOpenLimitsCount = useMemo(() => {
     const nowMs = Date.now();
@@ -1238,6 +1374,181 @@ export function useAdvisorState() {
     [marketCache, systemState.defi_collateral_wbtc, appendTransactions, updateSystemState],
   );
 
+  // ── Phase 4.10: Read-Only Multi-Wallet, Dual AI Vault & News Radar Actions ──
+  const addUserWallet = useCallback(
+    async (params: { label: string; walletType: WalletType; address: string }) => {
+      const validation = validatePublicWalletAddress(params.walletType, params.address);
+      if (!validation.valid) {
+        return { ok: false, errorSk: validation.errorSk ?? 'Neplatná adresa peňaženky.' };
+      }
+      const cleanLabel = params.label.trim() || 'Moja peňaženka';
+      const duplicate = userWallets.some(
+        (w) =>
+          w.wallet_type === params.walletType &&
+          w.address.toLowerCase() === validation.normalizedAddress.toLowerCase(),
+      );
+      if (duplicate) {
+        return { ok: false, errorSk: 'Táto peňaženka je už pridaná.' };
+      }
+
+      const newRow: UserWalletRow = {
+        id: makeUuid(),
+        user_id: uid,
+        label: cleanLabel,
+        wallet_type: params.walletType,
+        address: validation.normalizedAddress,
+        last_synced_at: null,
+        last_sync_snapshot: {},
+        created_at: new Date().toISOString(),
+      };
+
+      const next = [newRow, ...userWallets];
+      setUserWallets(next);
+      writeLocal(storageKey(uid, 'user_wallets'), next);
+
+      if (isSupabaseAuthed) {
+        try {
+          await db.from('user_wallets').insert({
+            id: newRow.id,
+            user_id: uid,
+            label: newRow.label,
+            wallet_type: newRow.wallet_type,
+            address: newRow.address,
+          });
+        } catch {
+          // non-fatal
+        }
+      }
+      return { ok: true, errorSk: null, wallet: newRow };
+    },
+    [userWallets, uid, isSupabaseAuthed],
+  );
+
+  const deleteUserWallet = useCallback(
+    async (walletId: string) => {
+      const next = userWallets.filter((w) => w.id !== walletId);
+      setUserWallets(next);
+      writeLocal(storageKey(uid, 'user_wallets'), next);
+      if (isSupabaseAuthed) {
+        try {
+          await db.from('user_wallets').delete().eq('id', walletId).eq('user_id', uid);
+        } catch {
+          // non-fatal
+        }
+      }
+    },
+    [userWallets, uid, isSupabaseAuthed],
+  );
+
+  const syncWalletsNow = useCallback(
+    async (overrideWallets?: UserWalletRow[]) => {
+      const target = overrideWallets ?? userWallets;
+      if (target.length === 0) return [];
+      setSyncingWallets(true);
+      try {
+        const synced = await syncWalletsReadOnly(target);
+        if (!mountedRef.current) return synced;
+        setUserWallets(synced);
+        writeLocal(storageKey(uid, 'user_wallets'), synced);
+        return synced;
+      } finally {
+        if (mountedRef.current) setSyncingWallets(false);
+      }
+    },
+    [userWallets, uid],
+  );
+
+  const applyLiveDefiSaverData = useCallback(async () => {
+    const live = walletDrift.latestDefiSaver;
+    if (!live) return false;
+    await updateSystemState({
+      defi_collateral_wbtc: Number(live.collateralWbtc.toFixed(8)),
+      defi_initial_collateral_wbtc:
+        systemState.defi_initial_collateral_wbtc > 0
+          ? systemState.defi_initial_collateral_wbtc
+          : Number(live.collateralWbtc.toFixed(8)),
+      defi_debt_usdc: Number(live.debtUsdc.toFixed(2)),
+    });
+    return true;
+  }, [walletDrift.latestDefiSaver, systemState.defi_initial_collateral_wbtc, updateSystemState]);
+
+  const reconcileDriftItem = useCallback(
+    async (item: PortfolioDriftItem) => {
+      if (item.symbol === 'BTC') {
+        const nextCold = Number(Math.max(0, systemState.cold_storage_btc + item.diffQty).toFixed(8));
+        await updateSystemState({ cold_storage_btc: nextCold });
+        return;
+      }
+      const nextInitial = {
+        ...(systemState.initial_balances ?? {}),
+        [item.symbol]: Number(
+          Math.max(0, (systemState.initial_balances?.[item.symbol] ?? 0) + item.diffQty).toFixed(8),
+        ),
+      };
+      await updateSystemState({ initial_balances: nextInitial });
+    },
+    [systemState.cold_storage_btc, systemState.initial_balances, updateSystemState],
+  );
+
+  const refreshVaultSecrets = useCallback(async () => {
+    const status = await fetchVaultSecretsStatus();
+    if (mountedRef.current) setVaultSecrets(status);
+    return status;
+  }, []);
+
+  const saveVaultSecretsNow = useCallback(async (payload: UpsertSecretsPayload) => {
+    setSavingSecrets(true);
+    setSecretsStatusMsg(null);
+    try {
+      const res = await saveVaultSecrets(payload);
+      if (mountedRef.current) {
+        if (res.ok) setVaultSecrets(res.status);
+        setSecretsStatusMsg(res.messageSk);
+      }
+      return res;
+    } finally {
+      if (mountedRef.current) setSavingSecrets(false);
+    }
+  }, []);
+
+  const deleteVaultSecretNow = useCallback(
+    async (
+      key:
+        | 'AI_OPENROUTER_API_KEY'
+        | 'AI_GROQ_API_KEY'
+        | 'AI_GEMINI_API_KEY'
+        | 'TELEGRAM_BOT_TOKEN'
+        | 'TELEGRAM_CHAT_ID',
+    ) => {
+      setSavingSecrets(true);
+      try {
+        const res = await deleteVaultSecret(key);
+        if (mountedRef.current) {
+          if (res.ok) setVaultSecrets(res.status);
+          setSecretsStatusMsg(res.messageSk);
+        }
+        return res;
+      } finally {
+        if (mountedRef.current) setSavingSecrets(false);
+      }
+    },
+    [],
+  );
+
+  const refreshNewsRadar = useCallback(async () => {
+    setLoadingNewsRadar(true);
+    try {
+      const fresh = await fetchLiveNewsRadar();
+      if (mountedRef.current) {
+        setNewsRadar(fresh);
+        if (fresh.items.length > 0) writeLocal(storageKey(uid, 'news_radar'), fresh);
+      }
+      return fresh;
+    } finally {
+      if (mountedRef.current) setLoadingNewsRadar(false);
+    }
+  }, [uid]);
+
   return {
     systemState,
     transactions,
@@ -1257,6 +1568,15 @@ export function useAdvisorState() {
     activeDcaSymbols,
     expiredOpenLimitsCount,
     benchmarkTimeSeries,
+    netWorthVsInvestedSeries,
+    userWallets,
+    syncingWallets,
+    walletDrift,
+    vaultSecrets,
+    savingSecrets,
+    secretsStatusMsg,
+    newsRadar,
+    loadingNewsRadar,
     weeklyBudgetUsd,
     updateWeeklyBudgetUsd,
     loadingInitial,
@@ -1295,5 +1615,14 @@ export function useAdvisorState() {
     recordVaultDripOut,
     recordVaultBridge,
     recordVaultDripIn,
+    addUserWallet,
+    deleteUserWallet,
+    syncWalletsNow,
+    applyLiveDefiSaverData,
+    reconcileDriftItem,
+    refreshVaultSecrets,
+    saveVaultSecretsNow,
+    deleteVaultSecretNow,
+    refreshNewsRadar,
   };
 }

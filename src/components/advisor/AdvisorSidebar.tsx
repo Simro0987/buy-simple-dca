@@ -98,7 +98,7 @@ export function AdvisorSidebar({
   };
 
   const renderContent = (collapsed: boolean, isMobileDrawer: boolean) => (
-    <div className="flex flex-col h-full bg-[#0A0D13] border-r border-white/[0.06] text-zinc-100 select-none">
+    <div className="flex flex-col h-full bg-[#080C17]/95 backdrop-blur-xl border-r border-white/[0.08] text-zinc-100 select-none">
       {/* 1. Header: App brand + live freshness status dot */}
       <div className="px-4 py-4 border-b border-white/[0.06] flex items-center justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
