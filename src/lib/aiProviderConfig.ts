@@ -50,6 +50,15 @@ export const GEMINI_AI_CONFIG = {
   labelSk: 'Google Gemini API · gemini-2.5-flash',
 };
 
+export type DeletableSecretKey =
+  | 'AI_OPENROUTER_API_KEY'
+  | 'AI_GROQ_API_KEY'
+  | 'AI_GEMINI_API_KEY'
+  | 'TELEGRAM_BOT_TOKEN'
+  | 'TELEGRAM_CHAT_ID'
+  | 'HYPERLIQUID_AGENT_ADDRESS'
+  | 'HYPERLIQUID_AGENT_KEY';
+
 export interface VaultSecretsStatus {
   activeProvider: AiProviderMode;
   openSourcePreset: OpenSourcePresetId;
@@ -63,6 +72,10 @@ export interface VaultSecretsStatus {
   telegramTokenHint: string | null;
   hasTelegramChatId: boolean;
   telegramChatHint: string | null;
+  hasHyperliquidAgentAddress: boolean;
+  hyperliquidAgentAddressHint: string | null;
+  hasHyperliquidAgentKey: boolean;
+  hyperliquidAgentKeyHint: string | null;
   vaultBackendAvailable: boolean;
 }
 
@@ -79,6 +92,10 @@ export const DEFAULT_VAULT_SECRETS_STATUS: VaultSecretsStatus = {
   telegramTokenHint: null,
   hasTelegramChatId: false,
   telegramChatHint: null,
+  hasHyperliquidAgentAddress: false,
+  hyperliquidAgentAddressHint: null,
+  hasHyperliquidAgentKey: false,
+  hyperliquidAgentKeyHint: null,
   vaultBackendAvailable: false,
 };
 
@@ -139,6 +156,8 @@ export interface UpsertSecretsPayload {
   geminiApiKey?: string;
   telegramBotToken?: string;
   telegramChatId?: string;
+  hyperliquidAgentAddress?: string;
+  hyperliquidAgentKey?: string;
 }
 
 export async function fetchVaultSecretsStatus(): Promise<VaultSecretsStatus> {
@@ -190,12 +209,7 @@ export async function saveVaultSecrets(
 }
 
 export async function deleteVaultSecret(
-  secretKey:
-    | 'AI_OPENROUTER_API_KEY'
-    | 'AI_GROQ_API_KEY'
-    | 'AI_GEMINI_API_KEY'
-    | 'TELEGRAM_BOT_TOKEN'
-    | 'TELEGRAM_CHAT_ID',
+  secretKey: DeletableSecretKey,
 ): Promise<{ ok: boolean; status: VaultSecretsStatus; messageSk: string }> {
   try {
     const { data, error } = await supabase.functions.invoke('manage-user-secrets', {

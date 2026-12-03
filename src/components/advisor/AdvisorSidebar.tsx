@@ -208,12 +208,13 @@ export function AdvisorSidebar({
           )}
           <button
             type="button"
+            data-testid="sidebar-ai-agents-btn"
             onClick={() => handleNavClick('agents')}
             title={collapsed ? 'AI Agenti' : undefined}
             className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-150 border ${
               activeTab === 'agents'
-                ? 'bg-purple-500/12 text-purple-300 border-purple-400/25'
-                : 'bg-transparent text-zinc-400 border-transparent hover:bg-white/[0.04] hover:text-zinc-100'
+                ? 'bg-purple-500/18 text-purple-200 border-purple-400/35 shadow-[0_0_16px_-6px_rgba(168,85,247,0.5)]'
+                : 'bg-purple-500/[0.06] text-purple-200/90 border-purple-400/20 hover:bg-purple-500/12 hover:text-white'
             }`}
           >
             <span className="flex items-center gap-2.5 min-w-0">

@@ -10,6 +10,8 @@ const ALLOWED_SECRET_KEYS = new Set([
   'AI_GEMINI_MODEL',
   'TELEGRAM_BOT_TOKEN',
   'TELEGRAM_CHAT_ID',
+  'HYPERLIQUID_AGENT_ADDRESS',
+  'HYPERLIQUID_AGENT_KEY',
 ]);
 
 export function isAllowedSecretKey(key: string): boolean {

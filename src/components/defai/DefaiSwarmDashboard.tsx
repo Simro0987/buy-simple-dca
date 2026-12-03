@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -31,16 +31,24 @@ import {
   executeDefaiShadowCycle,
   loadLocalDefaiConfig,
   loadLocalDefaiLogs,
+  loadRemoteDefaiConfig,
   persistDefaiVaultConfig,
 } from '@/defai/defaiService';
 import type { SwarmCycleResult, SwarmRoutedOrder } from '@/defai/swarmOrchestrator';
+import { AgentConnectionHub } from '@/components/defai/AgentConnectionHub';
 import { formatDateSk, formatUsd } from '@/components/advisor/formatters';
 import { formatStrictAdvisorNetwork } from '@/components/advisor/TerminalPrimitives';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
-import type { ExecutionEngineResult } from '@/lib/executionEngine';
+import type { ExecutionPlanResult } from '@/lib/executionEngine';
 import type { SentinelSummary } from '@/lib/sentinelEngine';
 import type { MarketCache, SystemState } from '@/lib/advisorAssets';
-import type { UserWalletRow } from '@/lib/walletSync';
+import type { UserWalletRow, WalletType } from '@/lib/walletSync';
+import {
+  DEFAULT_VAULT_SECRETS_STATUS,
+  type DeletableSecretKey,
+  type UpsertSecretsPayload,
+  type VaultSecretsStatus,
+} from '@/lib/aiProviderConfig';
 
 interface Props {
   userId: string | null;
@@ -48,11 +56,30 @@ interface Props {
   systemState: SystemState;
   marketCache: MarketCache | null;
   cycle: CycleEvaluationResult;
-  execution: ExecutionEngineResult;
+  execution: ExecutionPlanResult;
   sentinelSummary: SentinelSummary;
   macroShieldActive: boolean;
   weeklyBudgetUsd: number;
   userWallets: UserWalletRow[];
+  syncingWallets?: boolean;
+  onAddWallet?: (input: {
+    label: string;
+    walletType: WalletType;
+    address: string;
+  }) => Promise<{ ok: boolean; errorSk: string | null; wallet?: UserWalletRow }>;
+  onDeleteWallet?: (walletId: string) => Promise<void>;
+  onSyncWalletsNow?: () => Promise<unknown>;
+  vaultSecrets?: VaultSecretsStatus;
+  savingSecrets?: boolean;
+  secretsStatusMsg?: string | null;
+  onSaveVaultSecrets?: (
+    payload: UpsertSecretsPayload,
+  ) => Promise<{ ok: boolean; status: VaultSecretsStatus; messageSk: string }>;
+  onDeleteVaultSecret?: (
+    key: DeletableSecretKey,
+  ) => Promise<{ ok: boolean; status: VaultSecretsStatus; messageSk: string }>;
+  testingTelegram?: boolean;
+  onTestTelegramNow?: () => Promise<unknown>;
   onNotify?: (tone: 'success' | 'warning' | 'error', message: string) => void;
 }
 
@@ -69,6 +96,17 @@ export function DefaiSwarmDashboard({
   macroShieldActive,
   weeklyBudgetUsd,
   userWallets,
+  syncingWallets = false,
+  onAddWallet,
+  onDeleteWallet,
+  onSyncWalletsNow,
+  vaultSecrets = DEFAULT_VAULT_SECRETS_STATUS,
+  savingSecrets = false,
+  secretsStatusMsg = null,
+  onSaveVaultSecrets,
+  onDeleteVaultSecret,
+  testingTelegram = false,
+  onTestTelegramNow,
   onNotify,
 }: Props) {
   const whitelistedAddresses = useMemo(
@@ -85,6 +123,28 @@ export function DefaiSwarmDashboard({
   const [togglingKillSwitch, setTogglingKillSwitch] = useState(false);
   const [logFilter, setLogFilter] = useState<LogFilter>('ALL');
 
+  useEffect(() => {
+    let cancelled = false;
+    void loadRemoteDefaiConfig(userId, isSupabaseAuthed, whitelistedAddresses).then((loaded) => {
+      if (!cancelled) setConfig(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, isSupabaseAuthed, whitelistedAddresses]);
+
+  const handleSaveHubVaultConfig = async (nextConfig: DefaiVaultConfig) => {
+    const mergedWhitelist = Array.from(
+      new Set([...nextConfig.whitelisted_destinations, ...whitelistedAddresses].filter(Boolean)),
+    );
+    const saved = await persistDefaiVaultConfig(userId, isSupabaseAuthed, {
+      ...nextConfig,
+      whitelisted_destinations: mergedWhitelist,
+    });
+    setConfig(saved);
+    return saved;
+  };
+
   const defiSaverWallet = useMemo(
     () => userWallets.find((w) => w.wallet_type === 'DEFI_SAVER_ARBITRUM')?.address ?? null,
     [userWallets],
@@ -96,7 +156,7 @@ export function DefaiSwarmDashboard({
       network: formatStrictAdvisorNetwork(order.redirectedToSusds ? 'ARBITRUM' : order.asset.network),
       marketUsd: order.marketUsd,
       limitUsd: order.limitUsd,
-      oraclePriceUsd: order.currentPriceUsd,
+      oraclePriceUsd: order.spotPriceUsd,
     }));
   }, [execution.orders]);
 
@@ -304,6 +364,27 @@ export function DefaiSwarmDashboard({
           </div>
         </div>
       </section>
+
+      {/* 1.5 VISIBLE WALLET & API CONNECTION HUB DIRECTLY INSIDE AI AGENTI */}
+      {onAddWallet && onDeleteWallet && onSyncWalletsNow && onSaveVaultSecrets && onDeleteVaultSecret && (
+        <AgentConnectionHub
+          userWallets={userWallets}
+          syncingWallets={syncingWallets}
+          onAddWallet={onAddWallet}
+          onDeleteWallet={onDeleteWallet}
+          onSyncWalletsNow={onSyncWalletsNow}
+          vaultSecrets={vaultSecrets}
+          savingSecrets={savingSecrets}
+          secretsStatusMsg={secretsStatusMsg}
+          onSaveVaultSecrets={onSaveVaultSecrets}
+          onDeleteVaultSecret={onDeleteVaultSecret}
+          testingTelegram={testingTelegram}
+          onTestTelegramNow={onTestTelegramNow}
+          vaultConfig={config}
+          onSaveVaultConfig={handleSaveHubVaultConfig}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* 2. THREE DEDICATED AGENT BENTO CARDS (1 col on 390px -> 3 cols on 1280px) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

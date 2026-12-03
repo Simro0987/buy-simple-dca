@@ -45,6 +45,10 @@ async function buildStatus(admin: ReturnType<typeof createClient>, userId: strin
     telegramTokenHint: map.get('TELEGRAM_BOT_TOKEN')?.key_hint ?? null,
     hasTelegramChatId: map.has('TELEGRAM_CHAT_ID'),
     telegramChatHint: map.get('TELEGRAM_CHAT_ID')?.key_hint ?? null,
+    hasHyperliquidAgentAddress: map.has('HYPERLIQUID_AGENT_ADDRESS'),
+    hyperliquidAgentAddressHint: map.get('HYPERLIQUID_AGENT_ADDRESS')?.key_hint ?? null,
+    hasHyperliquidAgentKey: map.has('HYPERLIQUID_AGENT_KEY'),
+    hyperliquidAgentKeyHint: map.get('HYPERLIQUID_AGENT_KEY')?.key_hint ?? null,
   };
 }
 
@@ -124,7 +128,23 @@ Deno.serve(async (req) => {
         ['geminiApiKey', 'AI_GEMINI_API_KEY'],
         ['telegramBotToken', 'TELEGRAM_BOT_TOKEN'],
         ['telegramChatId', 'TELEGRAM_CHAT_ID'],
+        ['hyperliquidAgentAddress', 'HYPERLIQUID_AGENT_ADDRESS'],
+        ['hyperliquidAgentKey', 'HYPERLIQUID_AGENT_KEY'],
       ];
+
+      // Guardrail: reject 64-hex private keys or seed phrases in the public Hyperliquid Agent Wallet address field
+      if (typeof payload.hyperliquidAgentAddress === 'string') {
+        const hlAddr = payload.hyperliquidAgentAddress.trim();
+        if (hlAddr.length > 0 && !/^0x[a-fA-F0-9]{40}$/.test(hlAddr)) {
+          return new Response(
+            JSON.stringify({
+              error:
+                'Hyperliquid Agent Wallet adresa musí byť verejná 0x EVM adresa (42 znakov). Nikdy nezadávaj privátny kľúč do poľa adresy.',
+            }),
+            { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+          );
+        }
+      }
 
       for (const [field, keyName] of secretMappings) {
         const val = typeof payload[field] === 'string' ? (payload[field] as string).trim() : '';

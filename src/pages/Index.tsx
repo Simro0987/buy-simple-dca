@@ -1,6 +1,7 @@
 import { Suspense, lazy, useState } from 'react';
 import {
   Activity,
+  Bot,
   Briefcase,
   ClipboardList,
   Loader2,
@@ -164,7 +165,23 @@ export default function Index() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* 1-Tap Quick-Switch Pill to AI Agenti Workspace */}
+              <button
+                type="button"
+                data-testid="header-ai-agents-pill"
+                onClick={() => setActiveTab(activeTab === 'agents' ? 'advisor' : 'agents')}
+                aria-label="Otvoriť AI Agenti"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-semibold transition whitespace-nowrap ${
+                  activeTab === 'agents'
+                    ? 'bg-purple-500/22 border-purple-400/50 text-purple-100 shadow-[0_0_16px_-6px_rgba(168,85,247,0.75)]'
+                    : 'bg-purple-500/10 border-purple-400/30 text-purple-200 hover:bg-purple-500/18'
+                }`}
+              >
+                <Bot className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                <span>AI Agenti</span>
+              </button>
+
               {/* Compact Live Freshness Pill + Refresh Trigger */}
               <button
                 type="button"
@@ -398,6 +415,17 @@ export default function Index() {
                   )}
                   weeklyBudgetUsd={advisor.weeklyBudgetUsd}
                   userWallets={advisor.userWallets}
+                  syncingWallets={advisor.syncingWallets}
+                  onAddWallet={advisor.addUserWallet}
+                  onDeleteWallet={advisor.deleteUserWallet}
+                  onSyncWalletsNow={advisor.syncWalletsNow}
+                  vaultSecrets={advisor.vaultSecrets}
+                  savingSecrets={advisor.savingSecrets}
+                  secretsStatusMsg={advisor.secretsStatusMsg}
+                  onSaveVaultSecrets={advisor.saveVaultSecretsNow}
+                  onDeleteVaultSecret={advisor.deleteVaultSecretNow}
+                  testingTelegram={advisor.testingTelegram}
+                  onTestTelegramNow={advisor.testTelegramNow}
                   onNotify={(tone, msg) => {
                     if (tone === 'success') toast.success(msg);
                     else if (tone === 'warning') toast.warning(msg);

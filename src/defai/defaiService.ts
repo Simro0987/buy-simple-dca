@@ -4,6 +4,7 @@ import {
   type DefaiAgentLogEntry,
   type DefaiVaultConfig,
 } from '@/defai/thresholds';
+import { validatePublicWalletAddress } from '@/lib/walletSync';
 import {
   fetchCowSwapArbitrumQuote,
   fetchJupiterSolanaQuote,
@@ -32,6 +33,90 @@ export function loadLocalDefaiConfig(whitelisted: string[] = []): DefaiVaultConf
   } catch {
     return buildDefaultDefaiVaultConfig(whitelisted);
   }
+}
+
+/**
+ * Validates a read-only whitelisted Cold Storage destination address (BTC L1, EVM 0x, or Solana).
+ * Strictly rejects 64-hex private keys and 12/24-word seed phrases.
+ */
+export function validateWhitelistedColdAddress(raw: string): {
+  valid: boolean;
+  normalized: string;
+  errorSk: string | null;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: true, normalized: '', errorSk: null };
+  }
+  const evmCheck = validatePublicWalletAddress('ARBITRUM_EOA', trimmed);
+  if (evmCheck.rejectedReason === 'PRIVATE_KEY' || evmCheck.rejectedReason === 'SEED_PHRASE') {
+    return { valid: false, normalized: '', errorSk: evmCheck.errorSk };
+  }
+  if (evmCheck.valid) {
+    return { valid: true, normalized: evmCheck.normalizedAddress, errorSk: null };
+  }
+  const btcCheck = validatePublicWalletAddress('BTC_ADDRESS', trimmed);
+  if (btcCheck.valid) {
+    return { valid: true, normalized: btcCheck.normalizedAddress, errorSk: null };
+  }
+  const solCheck = validatePublicWalletAddress('SOLANA', trimmed);
+  if (solCheck.valid) {
+    return { valid: true, normalized: solCheck.normalizedAddress, errorSk: null };
+  }
+  return {
+    valid: false,
+    normalized: '',
+    errorSk:
+      'Zadaj platnú verejnú Cold Storage adresu (Bitcoin bc1…/1…/3…, EVM 0x… alebo Solana). Privátne kľúče a seed frázy sú blokované.',
+  };
+}
+
+/**
+ * Loads persisted `defai_vault_config` from Supabase when signed in, falling back to local storage.
+ */
+export async function loadRemoteDefaiConfig(
+  userId: string | null,
+  isSupabaseAuthed: boolean,
+  whitelisted: string[] = [],
+): Promise<DefaiVaultConfig> {
+  const local = loadLocalDefaiConfig(whitelisted);
+  if (!isSupabaseAuthed || !userId || userId.startsWith('safe-')) {
+    return local;
+  }
+  try {
+    const { data, error } = await (supabase as unknown as {
+      from: (t: string) => {
+        select: (cols: string) => {
+          eq: (col: string, val: string) => {
+            maybeSingle: () => Promise<{ data: Partial<DefaiVaultConfig> | null; error: unknown }>;
+          };
+        };
+      };
+    })
+      .from('defai_vault_config')
+      .select(
+        'execution_mode,kill_switch_active,daily_spend_cap_usdc,max_drawdown_killswitch_bps,max_slippage_bps,swap_min_usd,bridge_min_usd,hl_withdraw_alert_usd,btc_cold_sweep_min_usd,whitelisted_destinations,updated_at',
+      )
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (!error && data) {
+      const merged: DefaiVaultConfig = {
+        ...local,
+        ...data,
+        daily_spend_cap_usdc: Number(data.daily_spend_cap_usdc ?? local.daily_spend_cap_usdc),
+        whitelisted_destinations: Array.isArray(data.whitelisted_destinations)
+          ? (data.whitelisted_destinations as string[])
+          : local.whitelisted_destinations,
+        execution_mode: 'SHADOW_MODE',
+      };
+      saveLocalDefaiConfig(merged);
+      return merged;
+    }
+  } catch {
+    // Keep local config
+  }
+  return local;
 }
 
 export function saveLocalDefaiConfig(cfg: DefaiVaultConfig): void {

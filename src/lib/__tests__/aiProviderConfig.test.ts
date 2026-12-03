@@ -61,4 +61,21 @@ describe('aiProviderConfig — Dual AI Provider Resolution (Open-Source + Gemini
     expect(maskSecretPreview('sk-or-v1-1234567890abcdef')).toBe('sk-o…cdef');
     expect(maskSecretPreview('short')).toBe('••••••••');
   });
+
+  it('tracks encrypted Hyperliquid Trade-Only Agent secret status fields cleanly', () => {
+    expect(DEFAULT_VAULT_SECRETS_STATUS.hasHyperliquidAgentAddress).toBe(false);
+    expect(DEFAULT_VAULT_SECRETS_STATUS.hasHyperliquidAgentKey).toBe(false);
+    expect(DEFAULT_VAULT_SECRETS_STATUS.hyperliquidAgentAddressHint).toBeNull();
+    expect(DEFAULT_VAULT_SECRETS_STATUS.hyperliquidAgentKeyHint).toBeNull();
+
+    const configured: VaultSecretsStatus = {
+      ...DEFAULT_VAULT_SECRETS_STATUS,
+      hasHyperliquidAgentAddress: true,
+      hyperliquidAgentAddressHint: '0x71…976F',
+      hasHyperliquidAgentKey: true,
+      hyperliquidAgentKeyHint: '0xab…ef99',
+    };
+    expect(configured.hasHyperliquidAgentAddress).toBe(true);
+    expect(configured.hasHyperliquidAgentKey).toBe(true);
+  });
 });

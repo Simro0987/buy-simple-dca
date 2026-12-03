@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { validateWhitelistedColdAddress } from '@/defai/defaiService';
 import {
   BRIDGE_MIN_USD,
   BTC_COLD_SWEEP_MIN_USD,
@@ -278,5 +279,29 @@ describe('DeFAI Step 1.4 — 3-Agent Shadow-Mode Execution Swarm', () => {
     expect(res.exekutor.rejectedQuotes).toHaveLength(1);
     expect(res.exekutor.rejectedQuotes[0].quote.symbol).toBe('LINK');
     expect(res.exekutor.rejectedQuotes[0].reasonSk).toContain('$25');
+  });
+
+  it('validates whitelisted Cold Storage destinations and strictly rejects 64-hex private keys and seed phrases', () => {
+    expect(
+      validateWhitelistedColdAddress('bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh').valid,
+    ).toBe(true);
+    expect(
+      validateWhitelistedColdAddress('0x71C7656EC7ab88b098defB751B7401B5f6d8976F').valid,
+    ).toBe(true);
+    expect(
+      validateWhitelistedColdAddress('9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin').valid,
+    ).toBe(true);
+
+    // 64-hex private key MUST be rejected
+    const pkCheck = validateWhitelistedColdAddress(
+      '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+    );
+    expect(pkCheck.valid).toBe(false);
+
+    // 12-word seed phrase MUST be rejected
+    const seedCheck = validateWhitelistedColdAddress(
+      'abandon ability able about above absent absorb abstract absurd abuse access accident',
+    );
+    expect(seedCheck.valid).toBe(false);
   });
 });

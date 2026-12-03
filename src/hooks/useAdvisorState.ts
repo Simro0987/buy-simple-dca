@@ -1779,7 +1779,9 @@ export function useAdvisorState() {
         | 'AI_GROQ_API_KEY'
         | 'AI_GEMINI_API_KEY'
         | 'TELEGRAM_BOT_TOKEN'
-        | 'TELEGRAM_CHAT_ID',
+        | 'TELEGRAM_CHAT_ID'
+        | 'HYPERLIQUID_AGENT_ADDRESS'
+        | 'HYPERLIQUID_AGENT_KEY',
     ) => {
       setSavingSecrets(true);
       try {
