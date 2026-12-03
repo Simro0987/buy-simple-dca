@@ -41,6 +41,7 @@ import {
   type WalletType,
 } from '@/lib/walletSync';
 import { formatDateSk, formatUsd } from '@/components/advisor/formatters';
+import { formatStrictAdvisorNetwork } from '@/components/advisor/TerminalPrimitives';
 
 type SettingsTab = 'SECURITY_VAULT' | 'WALLETS' | 'PORTFOLIO';
 type DeletableSecretKey =
@@ -82,23 +83,18 @@ interface Props {
 const WALLET_TYPE_OPTIONS: { value: WalletType; label: string; placeholder: string }[] = [
   {
     value: 'ARBITRUM_EOA',
-    label: 'Arbitrum EOA (0x...)',
+    label: 'Arbitrum peňaženka (Arbitrum One · 0x...)',
     placeholder: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
   },
   {
     value: 'DEFI_SAVER_ARBITRUM',
-    label: 'DeFi Saver Smart Wallet (Arbitrum Aave V3)',
+    label: 'DeFi Saver Aave V3 (Arbitrum One · 0x...)',
     placeholder: '0x... (DSProxy / Safe adresa na Arbitrum One)',
   },
   {
     value: 'SOLANA',
-    label: 'Solana Hlavná (Base58)',
+    label: 'Solana peňaženka (Solana · Base58)',
     placeholder: '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin',
-  },
-  {
-    value: 'BTC_ADDRESS',
-    label: 'BTC Cold Storage (bc1 / 1 / 3)',
-    placeholder: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh',
   },
 ];
 
@@ -656,7 +652,7 @@ export function PortfolioSettingsModal({
               <ShieldCheck className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
               <span>
                 <strong>100 % Read-Only (nulové privátne kľúče):</strong> Zadávaj výhradne verejné adresy.
-                Systém automaticky zablokuje akýkoľvek 64-hex privátny kľúč alebo seed frázu a číta len verejné RPC dáta (Arbitrum One, Aave V3, Solana, Mempool.space).
+                Systém automaticky zablokuje akýkoľvek 64-hex privátny kľúč alebo seed frázu a číta len verejné RPC dáta výhradne zo sietí Arbitrum One (vrátane Aave V3) a Solana.
               </span>
             </div>
 
@@ -868,11 +864,11 @@ export function PortfolioSettingsModal({
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-white">Správa DCA aktív</h3>
                 <span className="text-[10px] text-zinc-400">
-                  Aktívne: {activeDcaSymbols.length} / {ALL_DCA_ASSETS.length}
+                  Aktívne: {activeDcaSymbols.length} / {ALL_DCA_ASSETS.filter((a) => a.symbol !== 'NEAR').length}
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {ALL_DCA_ASSETS.map((asset) => {
+                {ALL_DCA_ASSETS.filter((a) => a.symbol !== 'NEAR' || activeSet.has(a.symbol)).map((asset) => {
                   const isBtc = asset.symbol === 'BTC';
                   const isOn = activeSet.has(asset.symbol);
                   return (
@@ -889,7 +885,9 @@ export function PortfolioSettingsModal({
                     >
                       <div className="min-w-0">
                         <p className="text-xs font-bold truncate">{asset.symbol}</p>
-                        <p className="text-[9px] text-zinc-400 truncate">{asset.network}</p>
+                        <p className="text-[9px] text-zinc-400 truncate">
+                          {formatStrictAdvisorNetwork(asset.network)}
+                        </p>
                       </div>
                       {isBtc ? (
                         <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />

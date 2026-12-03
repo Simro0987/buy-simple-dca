@@ -3,11 +3,11 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Clock,
-  Lock,
   PlusCircle,
   Repeat,
   Settings2,
   Shield,
+  ShieldCheck,
   Sparkles,
   Vault,
 } from 'lucide-react';
@@ -365,9 +365,19 @@ export function VaultScreen({
         {/* 1-CLICK VAULT ACTIONS */}
         <div className="space-y-2.5 pt-3 border-t border-white/[0.06]">
           {cycle.noSellLock && (
-            <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3 flex items-center gap-2 text-xs text-rose-200">
-              <Lock className="w-4 h-4 text-rose-400 shrink-0" />
-              <span>NO_SELL_LOCK aktívny — odliv z ARB WBTC je tvrdo zablokovaný.</span>
+            <div
+              data-testid="vault-accumulation-shield-banner"
+              className="bg-emerald-500/[0.08] border border-emerald-500/25 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-emerald-100"
+            >
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="font-semibold text-emerald-200">
+                  Ochranný štít akumulácie (HODL režim)
+                </p>
+                <p className="text-[11px] text-emerald-200/80 leading-snug">
+                  Trh je v zóne hlbokej hodnoty (S_BTC {cycle.sBtc.toFixed(1)} · -{cycle.drawdownFromAthPct.toFixed(1)} % od ATH). Predaj a odliv BTC sú automaticky uzamknuté na ochranu pozície.
+                </p>
+              </div>
             </div>
           )}
 

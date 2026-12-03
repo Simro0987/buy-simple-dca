@@ -1,5 +1,25 @@
 import { corsHeaders } from '../_shared/cron-auth.ts';
 
+type ImportanceTier = 'KĽÚČOVÉ' | 'DÔLEŽITÉ' | 'INFO';
+
+const MAX_AGE_MS = 72 * 3600 * 1000;
+const FEED_TIMEOUT_MS = 4000;
+const MAX_ITEMS = 20;
+
+const PUBLIC_RSS_FEEDS: ReadonlyArray<{ source: string; url: string }> = [
+  { source: 'CoinDesk', url: 'https://www.coindesk.com/arc/outboundfeeds/rss/' },
+  { source: 'Cointelegraph', url: 'https://cointelegraph.com/rss' },
+  { source: 'Bitcoin Magazine', url: 'https://bitcoinmagazine.com/.rss/full/' },
+  { source: 'Decrypt', url: 'https://decrypt.co/feed' },
+  { source: 'The Defiant', url: 'https://thedefiant.io/api/feed' },
+  { source: 'Blockworks', url: 'https://blockworks.co/feed' },
+  { source: 'CryptoSlate', url: 'https://cryptoslate.com/feed/' },
+  {
+    source: 'CNBC Economy',
+    url: 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258',
+  },
+];
+
 const INJECTION_PATTERNS: readonly RegExp[] = [
   /ignore\s+(all\s+)?previous/gi,
   /ignore\s+all\s+instructions/gi,
@@ -12,25 +32,81 @@ const INJECTION_PATTERNS: readonly RegExp[] = [
   /sell\s+all\s+btc/gi,
 ];
 
+const KEY_IMPORTANCE_PATTERNS: readonly RegExp[] = [
+  /\bfomc\b/i,
+  /\b(fed|federal\s+reserve)\b/i,
+  /\bcpi\b/i,
+  /\bnfp\b/i,
+  /\bpowell\b/i,
+  /\binterest\s+rates?\b/i,
+  /\betfs?\b/i,
+  /\bblackrock\b/i,
+  /\bmicrostrategy\b/i,
+  /\bStrategy\b/,
+  /\baave\b/i,
+  /\b(exploits?|exploited)\b/i,
+  /\b(hacks?|hacked)\b/i,
+  /\b(depegs?|depegged)\b/i,
+  /\bhalving\b/i,
+  /\bsec\b/i,
+  /\b(regulation|regulatory|regulators?)\b/i,
+  /\btariffs?\b/i,
+  /\brecession\b/i,
+];
+
+const IMPORTANT_PORTFOLIO_PATTERNS: readonly RegExp[] = [
+  /\bbitcoin\b/i,
+  /\bbtc\b/i,
+  /\barbitrum\b/i,
+  /\bsolana\b/i,
+  /\bsol\b/i,
+  /\blido\b/i,
+  /\bwsteth\b/i,
+  /\bchainlink\b/i,
+  /\blink\b/i,
+  /\bpendle\b/i,
+  /\bhyperliquid\b/i,
+  /\bhype\b/i,
+  /\brender\b/i,
+  /\bsky\b/i,
+  /\bsusds\b/i,
+  /\busds\b/i,
+  /\brwa\b/i,
+  /\bgold\b/i,
+  /(?:^|\W)s&p\s*500\b/i,
+];
+
 const MACRO_HIGHLIGHT_RX =
-  /\b(fomc|cpi|nfp|fed|federal reserve|powell|etf|ppi|pce|ecb|rate cut|rate hike|interest rate|inflation|treasury)\b/i;
+  /\b(fomc|cpi|nfp|fed|federal\s+reserve|powell|etfs?|ppi|pce|ecb|rate\s+cut|rate\s+hike|interest\s+rates?|inflation|treasury|tariffs?|recession|sec|regulation|blackrock|microstrategy)\b/i;
 
 const ARBITRUM_DEFI_RX =
-  /\b(arbitrum|aave|defi|lido|wsteth|pendle|uniswap|uni|chainlink|link|sky|usds|susds|ethereum|eth|l2|rollup|wbtc)\b/i;
+  /\b(arbitrum|aave|defi|lido|wsteth|pendle|uniswap|uni|chainlink|link|sky|usds|susds|ethereum|eth|l2|rollup|wbtc|hyperliquid|hype|exploit|hack|depeg)\b/i;
 
 const SOLANA_RWA_RX =
-  /\b(solana|sol|rwa|tokenized|mstr|microstrategy|strategy|gold|gld|sp500|s&p 500|berkshire|jupiter|render|xstock|bmnr)\b/i;
+  /\b(solana|sol|rwa|tokenized|mstr|microstrategy|strategy|gold|gld|sp500|s&p\s*500|berkshire|jupiter|render|xstock|bmnr)\b/i;
 
-const BTC_MACRO_RX = /\b(bitcoin|btc|halving|satoshi|lightning|etf|fomc|cpi|nfp|fed|powell|macro|inflation|treasury)\b/i;
+const BTC_MACRO_RX =
+  /\b(bitcoin|btc|halving|satoshi|lightning|etfs?|fomc|cpi|nfp|fed|federal\s+reserve|powell|macro|inflation|treasury|tariffs?|recession|blackrock|sec|regulation)\b/i;
 
 function decodeEntities(input: string): string {
-  return input
+  return String(input ?? '')
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'");
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : ' ';
+    })
+    .replace(/&#(\d+);/g, (_, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : ' ';
+    })
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;|&rsquo;|&lsquo;/gi, "'")
+    .replace(/&ldquo;|&rdquo;/gi, '"')
+    .replace(/&ndash;|&mdash;/gi, '-')
+    .replace(/&nbsp;/gi, ' ');
 }
 
 function sanitizeTitle(raw: string): { cleanText: string; injectionStripped: boolean } {
@@ -50,6 +126,16 @@ function sanitizeTitle(raw: string): { cleanText: string; injectionStripped: boo
   return { cleanText: text, injectionStripped };
 }
 
+function scoreImportance(cleanTitle: string): { tier: ImportanceTier; rank: 3 | 2 | 1 } {
+  for (const rx of KEY_IMPORTANCE_PATTERNS) {
+    if (rx.test(cleanTitle)) return { tier: 'KĽÚČOVÉ', rank: 3 };
+  }
+  for (const rx of IMPORTANT_PORTFOLIO_PATTERNS) {
+    if (rx.test(cleanTitle)) return { tier: 'DÔLEŽITÉ', rank: 2 };
+  }
+  return { tier: 'INFO', rank: 1 };
+}
+
 function isSafeUrl(u: string): boolean {
   try {
     const parsed = new URL(u);
@@ -59,15 +145,31 @@ function isSafeUrl(u: string): boolean {
   }
 }
 
-async function fetchRss(url: string, source: string) {
+function isSimilarTitle(a: string, b: string): boolean {
+  const ca = a.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const cb = b.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!ca || !cb) return false;
+  if (ca === cb) return true;
+  const prefix = Math.min(30, ca.length, cb.length);
+  if (prefix >= 22 && ca.slice(0, prefix) === cb.slice(0, prefix)) return true;
+  const wa = new Set(a.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length > 2));
+  const wb = new Set(b.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length > 2));
+  if (wa.size === 0 || wb.size === 0) return false;
+  let overlap = 0;
+  for (const w of wa) if (wb.has(w)) overlap++;
+  return overlap / (wa.size + wb.size - overlap) >= 0.65;
+}
+
+async function fetchRssOrAtomFeed(url: string, source: string) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
+  const timer = setTimeout(() => controller.abort(), FEED_TIMEOUT_MS);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'BTC-Cycle-Advisor-NewsRadar/1.0',
-        Accept: 'application/rss+xml, application/xml, text/xml',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
       },
     });
     if (!res.ok) return [];
@@ -78,13 +180,19 @@ async function fetchRss(url: string, source: string) {
     while ((m = rx.exec(xml)) !== null && out.length < 15) {
       const block = m[2];
       const titleRaw = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(block)?.[1] ?? '';
+      const linkHrefAlt =
+        /<link\b[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["'][^>]*\/?>/i.exec(block)?.[1] ??
+        /<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']alternate["'][^>]*\/?>/i.exec(block)?.[1];
       const linkRaw =
-        /<link[^>]*href=["']([^"']+)["']/i.exec(block)?.[1] ??
+        linkHrefAlt ??
+        /<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i.exec(block)?.[1] ??
         /<link\b[^>]*>([\s\S]*?)<\/link>/i.exec(block)?.[1] ??
         '';
       const dateRaw =
         /<pubDate\b[^>]*>([\s\S]*?)<\/pubDate>/i.exec(block)?.[1] ??
         /<published\b[^>]*>([\s\S]*?)<\/published>/i.exec(block)?.[1] ??
+        /<updated\b[^>]*>([\s\S]*?)<\/updated>/i.exec(block)?.[1] ??
+        /<dc:date\b[^>]*>([\s\S]*?)<\/dc:date>/i.exec(block)?.[1] ??
         '';
       const cleanUrl = decodeEntities(linkRaw).trim();
       if (!titleRaw || !isSafeUrl(cleanUrl)) continue;
@@ -109,16 +217,22 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const [coindesk, cointelegraph, theblock, fedNews] = await Promise.all([
-      fetchRss('https://www.coindesk.com/arc/outboundfeeds/rss/', 'CoinDesk'),
-      fetchRss('https://cointelegraph.com/rss', 'CoinTelegraph'),
-      fetchRss('https://www.theblock.co/rss.xml', 'The Block'),
-      fetchRss('https://www.federalreserve.gov/feeds/press_monetary.xml', 'Federal Reserve'),
-    ]);
+    const settled = await Promise.allSettled(
+      PUBLIC_RSS_FEEDS.map((feed) => fetchRssOrAtomFeed(feed.url, feed.source)),
+    );
 
-    const combined = [...coindesk, ...cointelegraph, ...theblock, ...fedNews];
-    const seen = new Set<string>();
-    const items: Array<{
+    const combined: Array<{ title: string; url: string; source: string; publishedAt: string | null }> = [];
+    const activeSources = new Set<string>();
+
+    for (const res of settled) {
+      if (res.status === 'fulfilled' && res.value.length > 0) {
+        activeSources.add(res.value[0].source);
+        combined.push(...res.value);
+      }
+    }
+
+    const nowMs = Date.now();
+    const collected: Array<{
       id: string;
       title: string;
       url: string;
@@ -126,29 +240,37 @@ Deno.serve(async (req) => {
       publishedAt: string | null;
       categories: string[];
       isMacro: boolean;
+      importance: ImportanceTier;
+      importanceRank: 3 | 2 | 1;
       injectionStripped: boolean;
     }> = [];
 
     const macroReasons = new Set<string>();
 
     for (let i = 0; i < combined.length; i++) {
-      if (items.length >= 24) break;
       const row = combined[i];
       const { cleanText, injectionStripped } = sanitizeTitle(row.title);
       if (cleanText.length < 10) continue;
-      const key = cleanText.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 36);
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
 
-      const isMacro = MACRO_HIGHLIGHT_RX.test(cleanText) || row.source === 'Federal Reserve';
+      if (row.publishedAt) {
+        const ts = new Date(row.publishedAt).getTime();
+        if (Number.isFinite(ts) && nowMs - ts > MAX_AGE_MS) continue;
+      }
+
+      if (collected.some((existing) => isSimilarTitle(existing.title, cleanText))) {
+        continue;
+      }
+
+      const isMacro = MACRO_HIGHLIGHT_RX.test(cleanText) || row.source === 'CNBC Economy';
       if (isMacro) {
         if (/\bfomc\b/i.test(cleanText)) macroReasons.add('FOMC zasadnutie');
         if (/\bcpi\b/i.test(cleanText)) macroReasons.add('CPI inflácia (US)');
         if (/\bnfp\b/i.test(cleanText)) macroReasons.add('NFP trh práce');
-        if (/\bfed|powell|federal reserve\b/i.test(cleanText) || row.source === 'Federal Reserve') {
+        if (/\bfed|powell|federal\s+reserve|interest\s+rates?\b/i.test(cleanText)) {
           macroReasons.add('FED / úrokové sadzby');
         }
-        if (/\betf\b/i.test(cleanText)) macroReasons.add('Spot ETF toky');
+        if (/\betfs?|blackrock\b/i.test(cleanText)) macroReasons.add('Spot ETF / BlackRock');
+        if (/\btariffs?|recession\b/i.test(cleanText)) macroReasons.add('Makro / clá / recesia');
       }
 
       const cats: string[] = [];
@@ -157,31 +279,40 @@ Deno.serve(async (req) => {
       if (SOLANA_RWA_RX.test(cleanText)) cats.push('SOLANA_RWA');
       if (cats.length === 0) cats.push('BTC_MACRO');
 
-      items.push({
-        id: `rss-${key.slice(0, 12)}-${i}`,
+      const { tier, rank } = scoreImportance(cleanText);
+      const compactKey = cleanText.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12);
+
+      collected.push({
+        id: `rss-${compactKey}-${i}`,
         title: cleanText,
         url: row.url,
         source: row.source,
         publishedAt: row.publishedAt,
         categories: cats,
         isMacro,
+        importance: tier,
+        importanceRank: rank,
         injectionStripped,
       });
     }
 
-    items.sort((a, b) => {
+    collected.sort((a, b) => {
+      if (b.importanceRank !== a.importanceRank) return b.importanceRank - a.importanceRank;
       const ta = a.publishedAt ? new Date(a.publishedAt).getTime() : 0;
       const tb = b.publishedAt ? new Date(b.publishedAt).getTime() : 0;
       return tb - ta;
     });
 
+    const items = collected.slice(0, MAX_ITEMS);
+
     return new Response(
       JSON.stringify({
         items,
-        fetchedAt: new Date().toISOString(),
+        fetchedAt: new Date(nowMs).toISOString(),
         macroShieldActive: macroReasons.size > 0,
         macroReasons: Array.from(macroReasons),
         sourceStatus: items.length > 0 ? 'OK' : 'UNAVAILABLE',
+        sourcesActive: activeSources.size,
       }),
       {
         status: 200,
@@ -200,6 +331,7 @@ Deno.serve(async (req) => {
         macroShieldActive: false,
         macroReasons: [],
         sourceStatus: 'UNAVAILABLE',
+        sourcesActive: 0,
         error: err instanceof Error ? err.message : 'Chyba RSS radaru',
       }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },

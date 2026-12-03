@@ -4,6 +4,7 @@ import {
   evaluateMacroShield,
   filterRelevantHeadlines,
   sanitizeHeadline,
+  scoreHeadlineImportance,
   wrapUntrustedNewsBlock,
 } from '@/lib/briefingSanitizer';
 
@@ -117,5 +118,25 @@ describe('briefingSanitizer — Anti-Prompt-Injection, Macro Shield & Quota (Pha
     expect(block.endsWith('</UNTRUSTED_NEWS_DATA>')).toBe(true);
     expect(block).not.toContain('<b>');
     expect(block).toContain('Bitcoin ETF inflows climb');
+  });
+
+  it('deterministically scores headlines as KĽÚČOVÉ, DÔLEŽITÉ, or INFO', () => {
+    // KĽÚČOVÉ (High Impact — rank 3)
+    expect(scoreHeadlineImportance('FED holds interest rate steady after FOMC meeting').tier).toBe('KĽÚČOVÉ');
+    expect(scoreHeadlineImportance('BlackRock Bitcoin ETF inflows hit monthly record').tier).toBe('KĽÚČOVÉ');
+    expect(scoreHeadlineImportance('MicroStrategy adds 5,000 BTC to corporate treasury').tier).toBe('KĽÚČOVÉ');
+    expect(scoreHeadlineImportance('Major DeFi protocol suffers $20M exploit and hack').tier).toBe('KĽÚČOVÉ');
+    expect(scoreHeadlineImportance('Aave V3 launches new risk module for WBTC').tier).toBe('KĽÚČOVÉ');
+    expect(scoreHeadlineImportance('US CPI inflation print and tariff fears spark recession talk').rank).toBe(3);
+
+    // DÔLEŽITÉ (Portfolio-Relevant — rank 2)
+    expect(scoreHeadlineImportance('Bitcoin mining difficulty adjusts higher this week').tier).toBe('DÔLEŽITÉ');
+    expect(scoreHeadlineImportance('Arbitrum transaction throughput surges with Lido wstETH').tier).toBe('DÔLEŽITÉ');
+    expect(scoreHeadlineImportance('Solana RWA market expands alongside Gold and S&P 500 tokens').tier).toBe('DÔLEŽITÉ');
+    expect(scoreHeadlineImportance('Chainlink Pendle Hyperliquid Render Sky sUSDS adoption grows').rank).toBe(2);
+
+    // INFO (General Market — rank 1)
+    expect(scoreHeadlineImportance('Web3 gaming studio announces seasonal tournament leaderboard').tier).toBe('INFO');
+    expect(scoreHeadlineImportance('NFT marketplace unveils refreshed creator profile layout').rank).toBe(1);
   });
 });

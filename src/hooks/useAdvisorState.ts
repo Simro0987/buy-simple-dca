@@ -42,7 +42,12 @@ import {
   type UpsertSecretsPayload,
   type VaultSecretsStatus,
 } from '@/lib/aiProviderConfig';
-import { fetchLiveNewsRadar, type NewsRadarResponse } from '@/lib/newsRadar';
+import {
+  fetchLiveNewsRadar,
+  isNewsRadarCacheFresh,
+  normalizeNewsRadarResponse,
+  type NewsRadarResponse,
+} from '@/lib/newsRadar';
 import { evaluateBtcCycle } from '@/lib/cycleEngine';
 import { computeDynamicScores } from '@/lib/scoringEngine';
 import { buildWeeklyExecutionPlan } from '@/lib/executionEngine';
@@ -156,7 +161,9 @@ export function useAdvisorState() {
   const [savingSecrets, setSavingSecrets] = useState(false);
   const [secretsStatusMsg, setSecretsStatusMsg] = useState<string | null>(null);
   const [newsRadar, setNewsRadar] = useState<NewsRadarResponse | null>(() =>
-    readLocal<NewsRadarResponse | null>(storageKey(uid, 'news_radar'), null),
+    normalizeNewsRadarResponse(
+      readLocal<NewsRadarResponse | null>(storageKey(uid, 'news_radar'), null),
+    ),
   );
   const [loadingNewsRadar, setLoadingNewsRadar] = useState(false);
 
@@ -346,19 +353,26 @@ export function useAdvisorState() {
 
       if (!cancelled) setLoadingInitial(false);
 
-      // Load free live News Radar in background (zero API keys)
+      // Auto-load live multi-source RSS News Radar on load (cached 15 min in state/localStorage)
       if (!cancelled) {
-        setLoadingNewsRadar(true);
-        fetchLiveNewsRadar()
-          .then((freshNews) => {
-            if (!cancelled && freshNews.items.length > 0) {
-              setNewsRadar(freshNews);
-              writeLocal(storageKey(uid, 'news_radar'), freshNews);
-            }
-          })
-          .finally(() => {
-            if (!cancelled) setLoadingNewsRadar(false);
-          });
+        const cachedNews = normalizeNewsRadarResponse(
+          readLocal<NewsRadarResponse | null>(storageKey(uid, 'news_radar'), null),
+        );
+        if (cachedNews && isNewsRadarCacheFresh(cachedNews)) {
+          setNewsRadar(cachedNews);
+        } else {
+          setLoadingNewsRadar(true);
+          fetchLiveNewsRadar()
+            .then((freshNews) => {
+              if (!cancelled && freshNews.items.length > 0) {
+                setNewsRadar(freshNews);
+                writeLocal(storageKey(uid, 'news_radar'), freshNews);
+              }
+            })
+            .finally(() => {
+              if (!cancelled) setLoadingNewsRadar(false);
+            });
+        }
       }
 
       if (!cancelled && needsAutoRefreshOnOpen(loadedMarket)) {

@@ -24,6 +24,58 @@ export interface DailyQuotaResult {
   limit: number;
 }
 
+export type HeadlineImportanceTier = 'KĽÚČOVÉ' | 'DÔLEŽITÉ' | 'INFO';
+
+export interface HeadlineImportanceResult {
+  tier: HeadlineImportanceTier;
+  rank: 3 | 2 | 1;
+  matchedKeyword: string | null;
+}
+
+const KEY_IMPORTANCE_PATTERNS: readonly { pattern: RegExp; label: string }[] = [
+  { pattern: /\bfomc\b/i, label: 'FOMC' },
+  { pattern: /\b(fed|federal\s+reserve)\b/i, label: 'FED' },
+  { pattern: /\bcpi\b/i, label: 'CPI' },
+  { pattern: /\bnfp\b/i, label: 'NFP' },
+  { pattern: /\bpowell\b/i, label: 'Powell' },
+  { pattern: /\binterest\s+rates?\b/i, label: 'interest rate' },
+  { pattern: /\betfs?\b/i, label: 'ETF' },
+  { pattern: /\bblackrock\b/i, label: 'BlackRock' },
+  { pattern: /\bmicrostrategy\b/i, label: 'MicroStrategy' },
+  { pattern: /\bStrategy\b/, label: 'Strategy' },
+  { pattern: /\baave\b/i, label: 'Aave' },
+  { pattern: /\b(exploits?|exploited)\b/i, label: 'exploit' },
+  { pattern: /\b(hacks?|hacked)\b/i, label: 'hack' },
+  { pattern: /\b(depegs?|depegged)\b/i, label: 'depeg' },
+  { pattern: /\bhalving\b/i, label: 'halving' },
+  { pattern: /\bsec\b/i, label: 'SEC' },
+  { pattern: /\b(regulation|regulatory|regulators?)\b/i, label: 'regulation' },
+  { pattern: /\btariffs?\b/i, label: 'tariff' },
+  { pattern: /\brecession\b/i, label: 'recession' },
+];
+
+const IMPORTANT_PORTFOLIO_PATTERNS: readonly { pattern: RegExp; label: string }[] = [
+  { pattern: /\bbitcoin\b/i, label: 'Bitcoin' },
+  { pattern: /\bbtc\b/i, label: 'BTC' },
+  { pattern: /\barbitrum\b/i, label: 'Arbitrum' },
+  { pattern: /\bsolana\b/i, label: 'Solana' },
+  { pattern: /\bsol\b/i, label: 'SOL' },
+  { pattern: /\blido\b/i, label: 'Lido' },
+  { pattern: /\bwsteth\b/i, label: 'wstETH' },
+  { pattern: /\bchainlink\b/i, label: 'Chainlink' },
+  { pattern: /\blink\b/i, label: 'LINK' },
+  { pattern: /\bpendle\b/i, label: 'Pendle' },
+  { pattern: /\bhyperliquid\b/i, label: 'Hyperliquid' },
+  { pattern: /\bhype\b/i, label: 'HYPE' },
+  { pattern: /\brender\b/i, label: 'Render' },
+  { pattern: /\bsky\b/i, label: 'Sky' },
+  { pattern: /\bsusds\b/i, label: 'sUSDS' },
+  { pattern: /\busds\b/i, label: 'USDS' },
+  { pattern: /\brwa\b/i, label: 'RWA' },
+  { pattern: /\bgold\b/i, label: 'Gold' },
+  { pattern: /(?:^|\W)s&p\s*500\b/i, label: 'S&P 500' },
+];
+
 const INJECTION_PATTERNS: readonly RegExp[] = [
   /ignore\s+(all\s+)?previous/gi,
   /ignore\s+all\s+instructions/gi,
@@ -264,7 +316,31 @@ export function checkDailyBriefingQuota(
 }
 
 /**
- * 5. Wraps cleaned headlines strictly inside <UNTRUSTED_NEWS_DATA>...</UNTRUSTED_NEWS_DATA>.
+ * 5. Deterministic Importance & Portfolio Impact Scoring:
+ * - KĽÚČOVÉ (rank 3): high-impact macro, ETF, institutional, protocol security, regulatory catalysts
+ * - DÔLEŽITÉ (rank 2): direct BTC / Arbitrum / Solana / portfolio / RWA relevance
+ * - INFO (rank 1): general crypto & market updates
+ */
+export function scoreHeadlineImportance(rawTitle: string): HeadlineImportanceResult {
+  const { cleanText } = sanitizeHeadline(rawTitle);
+
+  for (const rule of KEY_IMPORTANCE_PATTERNS) {
+    if (rule.pattern.test(cleanText)) {
+      return { tier: 'KĽÚČOVÉ', rank: 3, matchedKeyword: rule.label };
+    }
+  }
+
+  for (const rule of IMPORTANT_PORTFOLIO_PATTERNS) {
+    if (rule.pattern.test(cleanText)) {
+      return { tier: 'DÔLEŽITÉ', rank: 2, matchedKeyword: rule.label };
+    }
+  }
+
+  return { tier: 'INFO', rank: 1, matchedKeyword: null };
+}
+
+/**
+ * 6. Wraps cleaned headlines strictly inside <UNTRUSTED_NEWS_DATA>...</UNTRUSTED_NEWS_DATA>.
  */
 export function wrapUntrustedNewsBlock(
   sanitizedHeadlines: readonly Pick<SanitizedHeadlineItem, 'title' | 'source'>[],

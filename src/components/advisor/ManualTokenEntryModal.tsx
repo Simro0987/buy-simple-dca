@@ -7,6 +7,7 @@ import {
 } from '@/lib/advisorAssets';
 import { parseFlexibleNumber } from '@/lib/portfolioImport';
 import { formatUsd } from '@/components/advisor/formatters';
+import { formatStrictAdvisorNetwork } from '@/components/advisor/TerminalPrimitives';
 
 interface Props {
   open: boolean;
@@ -129,7 +130,7 @@ export function ManualTokenEntryModal({
             >
               {selectableAssets.map((a) => (
                 <option key={a.symbol} value={a.symbol}>
-                  {a.symbol} — {a.name} ({a.network})
+                  {a.symbol} — {a.name} ({formatStrictAdvisorNetwork(a.network)})
                 </option>
               ))}
             </select>

@@ -9,7 +9,6 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  Lock,
   Newspaper,
   PiggyBank,
   ShieldAlert,
@@ -298,13 +297,20 @@ export function AdvisorScreen({
           </span>
         </div>
 
-        {/* NO_SELL_LOCK Refined Dark-Crimson Security Strip */}
+        {/* Protective BTC Accumulation Shield Banner (deterministic NO_SELL_LOCK) */}
         {cycle.noSellLock && (
-          <div className="relative rounded-xl bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-rose-200">
-            <Lock className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          <div
+            data-testid="accumulation-shield-banner"
+            className="relative bg-emerald-500/[0.08] border border-emerald-500/25 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-emerald-100"
+          >
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <div className="min-w-0 space-y-0.5">
-              <p className="font-semibold text-rose-200">NO_SELL_LOCK — Zákaz predaja BTC</p>
-              <p className="text-[11px] text-rose-200/75 leading-snug">{cycle.noSellLockReasonSk}</p>
+              <p className="font-semibold text-emerald-200">
+                Ochranný štít akumulácie (HODL režim)
+              </p>
+              <p className="text-[11px] text-emerald-200/80 leading-snug">
+                Trh je v zóne hlbokej hodnoty (S_BTC {cycle.sBtc.toFixed(1)} · -{cycle.drawdownFromAthPct.toFixed(1)} % od ATH). Predaj a odliv BTC sú automaticky uzamknuté na ochranu pozície.
+              </p>
             </div>
           </div>
         )}
@@ -594,9 +600,9 @@ export function AdvisorScreen({
         <button
           type="button"
           onClick={() => setSentinelOpen((v) => !v)}
-          className="w-full px-5 py-3.5 flex items-center justify-between gap-2 hover:bg-white/[0.02] transition"
+          className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-2 hover:bg-white/[0.02] transition"
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <ShieldCheck
               className={`w-4 h-4 shrink-0 ${
                 sentinelSummary.overallSeverity === 'CRITICAL'
@@ -606,9 +612,16 @@ export function AdvisorScreen({
                     : 'text-emerald-400'
               }`}
             />
-            <span className="text-sm font-medium text-zinc-200 truncate">Exploit Sentinel</span>
             <span
-              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+              data-testid="exploit-sentinel-title"
+              className="text-sm font-medium text-zinc-100 whitespace-nowrap"
+            >
+              Exploit Sentinel
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border data-value whitespace-nowrap ${
                 sentinelSummary.overallSeverity === 'CRITICAL'
                   ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
                   : sentinelSummary.overallSeverity === 'WARNING'
@@ -617,15 +630,16 @@ export function AdvisorScreen({
               }`}
             >
               {sentinelSummary.alerts.length === 0
-                ? 'ČAKÁ'
+                ? '0/6 ČAKÁ'
                 : sentinelSummary.overallSeverity === 'OK'
-                  ? 'VŠETKO OK'
-                  : sentinelSummary.overallSeverity}
+                  ? `${sentinelSummary.alerts.length}/6 OK`
+                  : `${sentinelSummary.alerts.length}/6 ${sentinelSummary.overallSeverity}`}
             </span>
-          </div>
-          <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 data-value shrink-0">
-            <span>{sentinelSummary.alerts.length}/6 kontrol</span>
-            {sentinelOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            {sentinelOpen ? (
+              <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+            )}
           </div>
         </button>
 
@@ -678,8 +692,8 @@ export function AdvisorScreen({
 
       {/* 3B. COLLAPSIBLE AI TÝŽDENNÝ BRÍFING CARD */}
       <section data-testid="ai-briefing-card" className="obsidian-card overflow-hidden">
-        <div className="p-5 space-y-3.5">
-          {/* Header Row: Green brain icon + bold title + chevron + right-aligned quota & Macro Shield badges */}
+        <div className="p-4 sm:p-5 space-y-3">
+          {/* Header Row: Full non-truncating title + tight quota pill & chevron */}
           <button
             type="button"
             onClick={() => setBriefingOpen((v) => !v)}
@@ -687,25 +701,34 @@ export function AdvisorScreen({
           >
             <div className="flex items-center gap-2 min-w-0">
               <Brain className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span className="text-sm font-semibold text-white truncate">AI Týždenný Brífing</span>
+              <span
+                data-testid="ai-briefing-title"
+                className="text-sm font-semibold text-white whitespace-nowrap"
+              >
+                AI Týždenný Brífing
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#111620] border border-white/[0.08] text-zinc-300 data-value whitespace-nowrap">
+                {briefingQuota.remaining}/{briefingQuota.limit} dnes
+              </span>
               {briefingOpen ? (
                 <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
               ) : (
                 <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
               )}
             </div>
+          </button>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              {activeMacroShield && (
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/12 text-amber-300 border border-amber-500/35">
-                  MAKRO SHIELD
-                </span>
-              )}
-              <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-[#111620] border border-white/[0.08] text-zinc-300 data-value whitespace-nowrap">
-                Zostáva {briefingQuota.remaining}/{briefingQuota.limit} dnes
+          {activeMacroShield && (
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/12 text-amber-300 border border-amber-500/35">
+                <ShieldAlert className="w-3 h-3" />
+                MAKRO SHIELD AKTÍVNY
               </span>
             </div>
-          </button>
+          )}
 
           {/* Primary CTA Button: Full-width bright emerald button */}
           <button

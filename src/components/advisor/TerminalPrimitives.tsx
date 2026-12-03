@@ -59,33 +59,26 @@ export function CopyPill({
   );
 }
 
-const NETWORK_STYLE_MAP: Record<
-  NetworkId,
-  { label: string; shortLabel: string; dotClass: string; badgeClass: string }
+export type StrictAdvisorNetwork = 'Arbitrum One' | 'Solana';
+
+/**
+ * Enforces strictly Arbitrum One and Solana across all BTC Advisor UI surfaces.
+ */
+export function formatStrictAdvisorNetwork(network: NetworkId | string): StrictAdvisorNetwork {
+  return network === 'ARBITRUM' ? 'Arbitrum One' : 'Solana';
+}
+
+const STRICT_NETWORK_STYLE: Record<
+  StrictAdvisorNetwork,
+  { dotClass: string; badgeClass: string }
 > = {
-  ARBITRUM: {
-    label: 'Arbitrum One',
-    shortLabel: 'Arbitrum One',
+  'Arbitrum One': {
     dotClass: 'bg-sky-400',
     badgeClass: 'bg-sky-400/10 text-sky-300 border-sky-400/25',
   },
-  SOLANA: {
-    label: 'Solana',
-    shortLabel: 'Solana',
+  Solana: {
     dotClass: 'bg-purple-400',
     badgeClass: 'bg-purple-500/12 text-purple-300 border-purple-400/25',
-  },
-  HYPEREVM: {
-    label: 'HyperEVM',
-    shortLabel: 'HyperEVM',
-    dotClass: 'bg-emerald-400',
-    badgeClass: 'bg-emerald-500/12 text-emerald-300 border-emerald-400/25',
-  },
-  NEAR: {
-    label: 'NEAR',
-    shortLabel: 'NEAR',
-    dotClass: 'bg-amber-400',
-    badgeClass: 'bg-amber-500/12 text-amber-300 border-amber-400/25',
   },
 };
 
@@ -96,13 +89,14 @@ export function NetworkBadge({
   network: NetworkId;
   className?: string;
 }) {
-  const meta = NETWORK_STYLE_MAP[network] ?? NETWORK_STYLE_MAP.ARBITRUM;
+  const label = formatStrictAdvisorNetwork(network);
+  const meta = STRICT_NETWORK_STYLE[label];
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium tracking-tight shrink-0 ${meta.badgeClass} ${className}`}
     >
       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`} />
-      <span>{meta.shortLabel}</span>
+      <span>{label}</span>
     </span>
   );
 }
