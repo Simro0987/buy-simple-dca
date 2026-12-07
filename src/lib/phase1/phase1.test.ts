@@ -215,3 +215,28 @@ describe('realized profits & carry-over', () => {
     expect(carryForWeek({ usd: 40, targetWeek: '2026-W51' }, now)).toBe(0);
   });
 });
+
+describe('Phase 1 fixes — MSTRx 15 % carve + Kamino borrow APY', () => {
+  it('picks the Kamino USDC reserve of the JitoSOL market, net of rewards, never 0', async () => {
+    const { pickKaminoUsdcBorrowApy } = await import('./apy');
+    const pools = [
+      { pool: 'a', project: 'kamino-lend', chain: 'Solana', symbol: 'USDC', poolMeta: 'Main', tvlUsd: 1e7 },
+      { pool: 'b', project: 'kamino-lend', chain: 'Solana', symbol: 'USDC', poolMeta: 'Alt', tvlUsd: 5e7 },
+      { pool: 'c', project: 'kamino-lend', chain: 'Solana', symbol: 'JITOSOL', poolMeta: 'Main', tvlUsd: 6e7 },
+    ];
+    const rows = [
+      { pool: 'a', apyBaseBorrow: 6.5, apyRewardBorrow: 1.2, totalBorrowUsd: 1e6 },
+      { pool: 'b', apyBaseBorrow: 4, apyRewardBorrow: null, totalBorrowUsd: 9e7 },
+    ];
+    expect(pickKaminoUsdcBorrowApy(pools, rows)).toEqual({ borrowApyPct: 5.3, marketSk: 'Main', source: 'DefiLlama' });
+    expect(pickKaminoUsdcBorrowApy(pools, [])).toBeNull();
+    expect(pickKaminoUsdcBorrowApy(pools, [{ pool: 'a', apyBaseBorrow: null }])).toBeNull();
+  });
+
+  it('JitoSOL box brakes new borrow when the live Kamino rate > 10 %', async () => {
+    const { evaluateLeverageBox } = await import('./leverage');
+    const base = { collateralQty: 10, debtUsd: 200, priceUsd: 150, sBtc: 40, depositQty: 1 };
+    expect(evaluateLeverageBox('JitoSOL', { ...base, borrowApyPct: 11.2 }).newBorrowAllowed).toBe(false);
+    expect(evaluateLeverageBox('JitoSOL', { ...base, borrowApyPct: 5.3 }).newBorrowAllowed).toBe(true);
+  });
+});

@@ -6,6 +6,7 @@ import { evaluateSmartTiming } from '@/lib/phase1/smartTiming';
 import { buildTodayVerdict } from '@/lib/phase1/today';
 import { planSnowball } from '@/lib/phase1/snowball';
 import { suggestBatchTransfers } from '@/lib/phase1/batchTransfers';
+import { useLiveApy } from './useLiveApy';
 
 export type Advisor = ReturnType<typeof useAdvisorState>;
 
@@ -16,6 +17,7 @@ export function usePhase1(a: Advisor) {
   const m = a.marketCache;
   const assets = m?.payload?.assets;
   const btcPx = m?.btc_price_usd ?? null;
+  const { kaminoBorrow } = useLiveApy();
 
   const gate = useMemo(
     () => evaluateMacroGate(btcPx, m?.btc_200w_sma ?? null, a.cycle.above200wSma),
@@ -45,17 +47,17 @@ export function usePhase1(a: Advisor) {
         sBtc,
         depositQty: px('wstETH') ? orderUsd('wstETH') / px('wstETH')! : 0,
       }),
-      // Kamino borrow APY has no live source yet → only the S_BTC brake applies; price = SOL (qty entered in SOL)
+      // Kamino USDC borrow APY live from DefiLlama (last-known fallback); price = SOL (qty entered in SOL)
       JitoSOL: evaluateLeverageBox('JitoSOL', {
         ...pos('JitoSOL'),
         priceUsd: px('SOL'),
-        borrowApyPct: null,
+        borrowApyPct: kaminoBorrow?.borrowApyPct ?? null,
         sBtc,
         depositQty: px('SOL') ? orderUsd('SOL') / px('SOL')! : 0,
       }),
     };
     return boxes;
-  }, [a.execution.orders, assets, a.leverage.aaveUsdcBorrowApy, a.cycle.sBtc, a.leveragePositions, a.systemState.defi_collateral_wbtc, a.systemState.defi_debt_usdc, btcPx]);
+  }, [a.execution.orders, assets, a.leverage.aaveUsdcBorrowApy, a.cycle.sBtc, a.leveragePositions, a.systemState.defi_collateral_wbtc, a.systemState.defi_debt_usdc, btcPx, kaminoBorrow]);
 
   const nearLiq = Object.values(leverageBoxes).filter((b) => b.nearLiquidation);
   const borrowBrake = Object.values(leverageBoxes).some((b) => !b.newBorrowAllowed);
@@ -110,5 +112,5 @@ export function usePhase1(a: Advisor) {
     );
   }, [a.portfolio, a.leveragePositions, a.vault, assets]);
 
-  return { gate, smartTiming, leverageBoxes, nearLiq, borrowBrake, today, snowball, batches };
+  return { gate, smartTiming, kaminoBorrow, leverageBoxes, nearLiq, borrowBrake, today, snowball, batches };
 }

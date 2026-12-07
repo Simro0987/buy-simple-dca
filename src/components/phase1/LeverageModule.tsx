@@ -41,6 +41,9 @@ export function LeverageModule({ advisor, p1 }: { advisor: Advisor; p1: ReturnTy
             <p className="text-xs text-zinc-100 leading-snug break-words">{b.commandSk}</p>
             <p className="text-[10px] text-zinc-500">
               LTV {b.ltvPct !== null && Number.isFinite(b.ltvPct) ? fmtPct(b.ltvPct, 1) : '—'} · likvidácia {fmtUsd(b.liqPriceUsd)}
+              {k === 'JitoSOL' && p1.kaminoBorrow
+                ? ` · Kamino USDC úrok ${fmtPct(p1.kaminoBorrow.borrowApyPct, 2)}${p1.kaminoBorrow.lastKnown ? ' (posledná známa)' : ''}`
+                : ''}
               {b.brakeReasonSk ? ` · brzda: ${b.brakeReasonSk}` : ''}
             </p>
             {b.unwindStepsUsd.length > 0 && (

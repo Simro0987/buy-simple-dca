@@ -264,8 +264,8 @@ export function computeDynamicScores(
       mstrRow.eligible = false;
       mstrCarveRuleSk = mstrRow.blockedReasonSk;
     } else {
-      // Smooth carve ratio over mNAV: 35 % of organic Core BTC weight at ≤ 0.8× → 10 % at 1.8×
-      const carveRatio = interpolate([[0.8, 0.35], [1.8, 0.1]], mstrMnav ?? 1.8);
+      // Smooth carve ratio over mNAV: max 15 % of the BTC part at ≤ 0.8× → 0 % at 1.8×
+      const carveRatio = interpolate([[0.8, 0.15], [1.8, 0]], mstrMnav ?? 1.8);
       const organicBtcWeightPct = Math.max(0, btcRow.dynamicWeightPct - krok0ReflowWeightPct);
       // Under the closed gate MSTRx is the only exception: carve from the full Core weight, capped at 5–10 %
       const carveBase = krok0MacroGateClosed ? btcRow.dynamicWeightPct : organicBtcWeightPct;
