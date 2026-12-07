@@ -148,7 +148,8 @@ export default function Index() {
                 <Menu className="w-4 h-4" />
               </button>
 
-              <div className="min-w-0">
+              {/* Phase 6: hidden on mobile — the bottom nav already shows the active tab (no "● A.." truncation) */}
+              <div data-testid="header-title-chip" className="hidden sm:block min-w-0">
                 <div className="flex items-center gap-2">
                   <span
                     className={`w-2 h-2 rounded-full shrink-0 ${

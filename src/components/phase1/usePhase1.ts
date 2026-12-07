@@ -3,6 +3,8 @@ import type { useAdvisorState } from '@/hooks/useAdvisorState';
 import { evaluateLeverageBox, type LeverageAssetKey, type LeverageBox } from '@/lib/phase1/leverage';
 import { evaluateMacroGate } from '@/lib/phase1/macroGate';
 import { evaluateSmartTiming } from '@/lib/phase1/smartTiming';
+import { evaluateBuyTimer, isMondayInZone } from '@/lib/phase6/buyTimer';
+import { planProfitDrip } from '@/lib/phase6/profitDrip';
 import { buildTodayVerdict } from '@/lib/phase1/today';
 import { planSnowball } from '@/lib/phase1/snowball';
 import { suggestBatchTransfers } from '@/lib/phase1/batchTransfers';
@@ -41,6 +43,7 @@ export function usePhase1(a: Advisor) {
         sBtc,
         depositQty: btcPx ? (orderUsd('BTC') * DEFI_SHARE) / btcPx : 0,
         heldQty: heldQty('BTC') + (a.systemState.cold_storage_btc ?? 0),
+        totalQty: a.portfolio.custody.coldStorageBtc + a.portfolio.custody.arbWbtc,
       }),
       wstETH: evaluateLeverageBox('wstETH', {
         ...pos('wstETH'),
@@ -49,6 +52,7 @@ export function usePhase1(a: Advisor) {
         sBtc,
         depositQty: px('wstETH') ? orderUsd('wstETH') / px('wstETH')! : 0,
         heldQty: heldQty('wstETH'),
+        totalQty: heldQty('wstETH'),
       }),
       // Kamino USDC borrow APY live from DefiLlama (last-known fallback); price = SOL (qty entered in SOL)
       JitoSOL: evaluateLeverageBox('JitoSOL', {
@@ -58,10 +62,11 @@ export function usePhase1(a: Advisor) {
         sBtc,
         depositQty: px('SOL') ? orderUsd('SOL') / px('SOL')! : 0,
         heldQty: heldQty('SOL'),
+        totalQty: heldQty('SOL'),
       }),
     };
     return boxes;
-  }, [a.execution.orders, assets, a.leverage.aaveUsdcBorrowApy, a.cycle.sBtc, a.leveragePositions, a.systemState.defi_collateral_wbtc, a.systemState.defi_debt_usdc, a.systemState.cold_storage_btc, a.portfolio.dcaBySymbol, btcPx, kaminoBorrow]);
+  }, [a.execution.orders, assets, a.leverage.aaveUsdcBorrowApy, a.cycle.sBtc, a.leveragePositions, a.systemState.defi_collateral_wbtc, a.systemState.defi_debt_usdc, a.systemState.cold_storage_btc, a.portfolio.dcaBySymbol, a.portfolio.custody, btcPx, kaminoBorrow]);
 
   const nearLiq = Object.values(leverageBoxes).filter((b) => b.nearLiquidation);
   const borrowBrake = Object.values(leverageBoxes).some((b) => !b.newBorrowAllowed);
@@ -116,5 +121,34 @@ export function usePhase1(a: Advisor) {
     );
   }, [a.portfolio, a.leveragePositions, a.vault, assets]);
 
-  return { gate, smartTiming, kaminoBorrow, leverageBoxes, nearLiq, borrowBrake, today, snowball, batches };
+  // Phase 6: dynamic buy timer (base rhythm Monday) from live 14D RSI, 7D change, S1 pivot, NYSE, S_BTC
+  const buyTimer = useMemo(() => {
+    const b = assets?.BTC;
+    const STOCKS = new Set(['MSTRx', 'SPYx', 'BRK.Bx', 'GLDx', 'BMNR']);
+    return evaluateBuyTimer({
+      sBtc: a.cycle.sBtc,
+      rsi14d: b?.rsi_14d ?? null,
+      change7dPct: b?.change_7d_pct ?? null,
+      priceUsd: btcPx,
+      s1SupportUsd: b?.s1_support_usd ?? null,
+      nyseOpen: smartTiming.nyseOpen,
+      hasStockOrders: a.execution.orders.some((o) => STOCKS.has(o.asset.symbol) && o.totalUsd > 0),
+      isMonday: isMondayInZone(new Date()),
+    });
+  }, [assets, btcPx, a.cycle.sBtc, smartTiming.nyseOpen, a.execution.orders]);
+
+  // Phase 6: smooth Bull-run profit drip — unwind DeFi debt first, then 80/20 vault by its targets
+  const profitDrip = useMemo(
+    () =>
+      planProfitDrip({
+        sBtc: a.cycle.sBtc,
+        alts: a.portfolio.dcaHoldings.map((h) => ({ symbol: h.asset.symbol, category: h.asset.category, quantity: h.quantity, valueUsd: h.valueUsd, avgCostUsd: h.avgCostUsd })),
+        defiDebtUsd:
+          (a.systemState.defi_debt_usdc ?? 0) + (a.leveragePositions.wstETH?.debtUsd ?? 0) + (a.leveragePositions.JitoSOL?.debtUsd ?? 0),
+        vaultTargets: a.vault.holdings.map((v) => ({ symbol: v.symbol, targetPct: v.targetPct })),
+      }),
+    [a.cycle.sBtc, a.portfolio.dcaHoldings, a.systemState.defi_debt_usdc, a.leveragePositions, a.vault.holdings],
+  );
+
+  return { gate, smartTiming, kaminoBorrow, leverageBoxes, nearLiq, borrowBrake, today, snowball, batches, buyTimer, profitDrip };
 }

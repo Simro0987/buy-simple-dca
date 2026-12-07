@@ -38,9 +38,33 @@ export function LeverageModule({ advisor, p1 }: { advisor: Advisor; p1: ReturnTy
                 ? `manuálny alert pri LTV > ${b.spec.repayTriggerLtvPct} %`
                 : `Auto-Repay ${b.spec.repayTriggerLtvPct} % → ${b.spec.repayToLtvPct} %`}
             </p>
-            <p data-testid={`lev-headline-${k}`} className={`text-xs font-semibold leading-snug break-words ${b.action === 'ADD_COLLATERAL_OR_REPAY' ? (b.overTrigger ? 'text-rose-300' : 'text-amber-300') : b.action === 'BOOST' ? 'text-emerald-300' : 'text-zinc-100'}`}>
-              {b.headlineSk}
-            </p>
+            {b.telemetry && (
+              <div data-testid={`lev-telemetry-${k}`} className="grid grid-cols-3 gap-1 text-[10px] data-value">
+                {[
+                  ['HF', b.telemetry.healthFactor.toFixed(2)],
+                  ['Ratio', `${b.telemetry.ratioPct.toFixed(1)} %`],
+                  ['Páka', Number.isFinite(b.telemetry.leverage) ? `${b.telemetry.leverage.toFixed(2)}×` : '—'],
+                  ['Kolaterál', fmtUsd(b.telemetry.collateralUsd, 0)],
+                  ['Dlh', `${fmtUsd(b.telemetry.debtUsd, 0)} USDC`],
+                  ['Likvidácia', fmtUsd(b.telemetry.liqPriceUsd, 0), `${b.telemetry.toLiquidationPct.toFixed(1)} %`],
+                ].map(([l, v, sub]) => (
+                  <div key={l} className="rounded-md bg-white/[0.03] border border-white/[0.05] px-1.5 py-1 min-w-0">
+                    <p className="text-zinc-500 leading-tight">{l}</p>
+                    <p className="text-zinc-100 font-medium leading-tight whitespace-nowrap">{v}</p>
+                    {sub && <p className={`leading-tight whitespace-nowrap ${b.nearLiquidation ? 'text-rose-300' : 'text-zinc-400'}`}>{sub}</p>}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div
+              data-testid={`lev-state-${k}`}
+              className={b.state === 'C' ? 'rounded-lg bg-rose-500/12 border border-rose-500/40 px-2 py-1.5 space-y-0.5' : b.state ? 'space-y-0.5' : ''}
+            >
+              <p data-testid={`lev-headline-${k}`} className={`text-xs font-semibold leading-snug break-words ${b.state === 'C' ? 'text-rose-200' : b.state === 'A' ? 'text-amber-200' : b.state === 'B' ? 'text-emerald-300' : 'text-zinc-100'}`}>
+                {b.headlineSk}
+              </p>
+              {b.noteSk && <p className={`text-[10px] leading-snug ${b.state === 'C' ? 'text-rose-200/90' : 'text-zinc-400'}`}>{b.noteSk}</p>}
+            </div>
             {b.options.map((o) => (
               <div key={o.labelSk} className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.03] border border-white/[0.06] px-2 py-1.5">
                 <span className="text-[11px] text-zinc-100 leading-snug break-words min-w-0 data-value">{o.labelSk}</span>
@@ -48,7 +72,8 @@ export function LeverageModule({ advisor, p1 }: { advisor: Advisor; p1: ReturnTy
               </div>
             ))}
             <p className="text-[10px] text-zinc-500">
-              LTV {b.ltvPct !== null && Number.isFinite(b.ltvPct) ? fmtPct(b.ltvPct, 1) : '—'} · likvidácia {fmtUsd(b.liqPriceUsd)}
+              LTV {b.ltvPct !== null && Number.isFinite(b.ltvPct) ? fmtPct(b.ltvPct, 1) : '—'}{b.telemetry ? '' : ` · likvidácia ${fmtUsd(b.liqPriceUsd)}`}
+              {b.defiSharePct !== null ? ` · v DeFi ${fmtPct(b.defiSharePct, 1)} (max 33 %)` : ''}
               {k === 'JitoSOL' && p1.kaminoBorrow
                 ? ` · Kamino USDC úrok ${fmtPct(p1.kaminoBorrow.borrowApyPct, 2)}${p1.kaminoBorrow.lastKnown ? ' (posledná známa)' : ''}`
                 : ''}

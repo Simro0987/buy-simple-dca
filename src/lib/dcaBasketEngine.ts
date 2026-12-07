@@ -236,7 +236,8 @@ export function proxySieve(input: {
       : input.btcError ? 'BTC dáta nedostupné' : 'Načítavam…' });
   if (k0 === false) { skip(1); return { kind, passed: false, failedStep: 0, multiplier: 0, reason: 'Dôvod: KROK 0 — BTC makro brána zatvorená', checks }; }
   // KROK 1
-  const m = input.mnav;
+  // 0 / negative = missing (closed market / API down) → treated as unavailable, never as a discount
+  const m = input.mnav != null && Number.isFinite(input.mnav) && input.mnav > 0 ? input.mnav : null;
   const g = input.growthPct;
   const mnavOk = m !== null ? m <= MNAV_MAX : false;
   const growKnown = g !== null && Number.isFinite(g);

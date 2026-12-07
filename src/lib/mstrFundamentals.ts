@@ -31,6 +31,8 @@ export const MSTR_CLEAN_SHEET = true;
 
 /** Exekučná matica podľa mNAV: < 1,0 → 150 %, 1,0–1,3 → 100 %, > 1,3–1,6 → 50 %, inak 0 %. */
 export function mnavMultiplier(mnav: number): number {
+  // 0 / NaN = missing data (closed market, API down) — never a "discount"
+  if (!Number.isFinite(mnav) || mnav <= 0) return 0;
   if (mnav < 1.0) return 1.5;
   if (mnav <= 1.3) return 1.0;
   if (mnav <= 1.6) return 0.5;

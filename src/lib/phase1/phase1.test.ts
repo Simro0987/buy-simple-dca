@@ -123,7 +123,8 @@ describe('leverage module', () => {
   it('boost to target LTV when allowed (also below 200W SMA)', () => {
     const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 0, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 });
     expect(b.action).toBe('BOOST');
-    expect(b.headlineSk).toBe('Boost na 1.40×: požičaj $40056.03 USDC');
+    expect(b.headlineSk).toBe('PRIESTOR NA BOOST — Boost na 1.40×: požičaj $40056.03 USDC');
+    expect(b.state).toBe('B');
   });
   it('LTV over limit → add collateral / repay first', () => {
     const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 60000, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 });
@@ -140,7 +141,8 @@ describe('leverage module', () => {
     // WBTC t=28.6 %: C=1, P=100000, D=35000 → LTV 35 %
     const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 35000, priceUsd: 100000, borrowApyPct: 5, sBtc: 30, depositQty: 0.01 });
     expect(b.action).toBe('ADD_COLLATERAL_OR_REPAY');
-    expect(b.headlineSk).toBe('LTV nad cieľom — bez Boostu');
+    expect(b.headlineSk).toBe('BEZPEČNÉ — DRŽ (LTV nad cieľom, bez Boostu)');
+    expect(b.state).toBe('A');
     expect(b.commandSk).not.toMatch(/drž|Boost/);
     expect(b.overTrigger).toBe(false);
     expect(b.options).toHaveLength(2);
@@ -162,8 +164,8 @@ describe('leverage module', () => {
       expect(b.action).toBe('BOOST');
       expect(b.options[0].copyValue).toBe((Math.ceil(B * 100) / 100).toFixed(2));
     }
-    expect(evaluateLeverageBox('wstETH', { collateralQty: 1, debtUsd: 0, priceUsd: 3000, borrowApyPct: 5, sBtc: 30 }).headlineSk).toMatch(/^Boost na 1\.30×/);
-    expect(evaluateLeverageBox('JitoSOL', { collateralQty: 1, debtUsd: 0, priceUsd: 200, borrowApyPct: 5, sBtc: 30 }).headlineSk).toMatch(/^Boost na 1\.20×/);
+    expect(evaluateLeverageBox('wstETH', { collateralQty: 1, debtUsd: 0, priceUsd: 3000, borrowApyPct: 5, sBtc: 30 }).headlineSk).toMatch(/Boost na 1\.30×/);
+    expect(evaluateLeverageBox('JitoSOL', { collateralQty: 1, debtUsd: 0, priceUsd: 200, borrowApyPct: 5, sBtc: 30 }).headlineSk).toMatch(/Boost na 1\.20×/);
   });
   it('LTV exactly at target → HOLD (drž)', () => {
     const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 28600, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 });
@@ -174,7 +176,8 @@ describe('leverage module', () => {
     const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 60000, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 });
     expect(b.overTrigger).toBe(true);
     expect(b.options).toHaveLength(2);
-    expect(b.headlineSk).toMatch(/bez Boostu/);
+    expect(b.state).toBe('C');
+    expect(b.headlineSk).toBe('URGENTNÁ AKCIA — ZNÍŽ LTV');
   });
   it('empty position + token held → first deposit 33 % of holding', () => {
     const b = evaluateLeverageBox('JitoSOL', { collateralQty: 0, debtUsd: 0, priceUsd: 200, borrowApyPct: 5, sBtc: 30, heldQty: 3 });
@@ -318,5 +321,59 @@ describe('Phase 4 — single bear-ammo pace', () => {
     expect(syncAmmoPaceText('… prítok +2.5 % týždenne z Bear-munície do WBTC.', { direction: 'DRIP_IN', ratePct: 3.04 })).toContain('+3.0 % týždenne');
     expect(syncAmmoPaceText('+8 % z Bear-munície', { direction: 'HOLD', ratePct: 0 })).toBe('+8 % z Bear-munície');
     expect('AKCELERÁTOR +12 %'.replace(/\+\d+(?:[.,]\d+)?\s?%/, formatAmmoPace(12))).toBe('AKCELERÁTOR +12.0 %');
+  });
+});
+
+describe('Phase 6 — leverage telemetry, A/B/C states, strict 67/33', () => {
+  it('telemetry: HF, ratio, leverage, liquidation price and distance', async () => {
+    const { leverageTelemetry } = await import('@/lib/phase1/leverage');
+    // C=1 BTC @ 100k, D=40k, LT 78 %
+    const t = leverageTelemetry(1, 40000, 100000, 78)!;
+    expect(t.healthFactor).toBe(1.95);
+    expect(t.ratioPct).toBe(250);
+    expect(t.leverage).toBe(1.67);
+    expect(t.collateralUsd).toBe(100000);
+    expect(t.debtUsd).toBe(40000);
+    expect(t.liqPriceUsd).toBe(51282.05);
+    expect(t.toLiquidationPct).toBe(-48.7);
+    expect(leverageTelemetry(1, 0, 100000, 78)).toBeNull();
+  });
+  it('state A: over target, under Auto-Repay → safe hold + 2 optional ways back', () => {
+    const b = evaluateLeverageBox('JitoSOL', { collateralQty: 10, debtUsd: 400, priceUsd: 200, borrowApyPct: 5, sBtc: 30, totalQty: 100 });
+    // LTV 20 % > 16.7 % target, < 30 % Kamino alert
+    expect(b.state).toBe('A');
+    expect(b.headlineSk).toBe('BEZPEČNÉ — DRŽ (LTV nad cieľom, bez Boostu)');
+    expect(b.noteSk).toMatch(/Netreba konať hneď/);
+    expect(b.options).toHaveLength(2);
+  });
+  it('state C: above the Kamino 30 % alert → urgent', () => {
+    const b = evaluateLeverageBox('JitoSOL', { collateralQty: 10, debtUsd: 700, priceUsd: 200, borrowApyPct: 5, sBtc: 30 });
+    expect(b.state).toBe('C');
+    expect(b.headlineSk).toBe('URGENTNÁ AKCIA — ZNÍŽ LTV');
+    // Z = D − t·C·P = 700 − 0.167·2000 = 366
+    expect(b.options.at(-1)!.copyValue).toBe('366.00');
+  });
+  it('state C: within 15 % of liquidation even below the trigger', () => {
+    // wstETH LT 79 %, trigger 45 %: make liquidation close via a custom high LTV just under trigger is impossible → use WBTC at LTV 70 %
+    const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 70000, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 });
+    expect(b.nearLiquidation).toBe(true);
+    expect(b.state).toBe('C');
+  });
+  it('strict 67/33: ≥ 33 % of the token already in DeFi → only repay USDC', () => {
+    const b = evaluateLeverageBox('WBTC', { collateralQty: 0.4, debtUsd: 14000, priceUsd: 100000, borrowApyPct: 5, sBtc: 30, totalQty: 1 });
+    expect(b.defiSharePct).toBe(40);
+    expect(b.capBlocksCollateral).toBe(true);
+    expect(b.options).toHaveLength(1);
+    expect(b.options[0].labelSk).toMatch(/^Splať dlh: \$2560\.00 USDC$/);
+    expect(b.commandSk).not.toMatch(/doplň/);
+    const ok = evaluateLeverageBox('WBTC', { collateralQty: 0.3, debtUsd: 10500, priceUsd: 100000, borrowApyPct: 5, sBtc: 30, totalQty: 1 });
+    expect(ok.capBlocksCollateral).toBe(false);
+    expect(ok.options).toHaveLength(2);
+  });
+  it('state B only without brakes (APY > 10 % or S_BTC > 65 block it)', () => {
+    const base = { collateralQty: 1, debtUsd: 0, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 };
+    expect(evaluateLeverageBox('WBTC', base).state).toBe('B');
+    expect(evaluateLeverageBox('WBTC', { ...base, borrowApyPct: 10.5 }).state).not.toBe('B');
+    expect(evaluateLeverageBox('WBTC', { ...base, sBtc: 66 }).state).not.toBe('B');
   });
 });

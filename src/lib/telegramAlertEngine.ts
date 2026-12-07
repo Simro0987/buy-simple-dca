@@ -13,6 +13,8 @@ export interface BuildTelegramAlertsInput {
   currentZone: string | null;
   previousZone: string | null;
   skimLockActive: boolean;
+  /** Phase 6: Aave LTV > target → no collateral withdrawal advice */
+  skimWithdrawPaused?: boolean;
   pendingSolanaBridgeUsd: number;
   recentLogs24h: AlertNotificationLogRow[];
   now?: Date;
@@ -87,7 +89,9 @@ export function buildPendingTelegramAlerts(input: BuildTelegramAlertsInput): Pen
     candidates.push({
       alertKey: 'SKIM_LOCK',
       severity: 'WARNING',
-      message: 'SKIM & LOCK: ARB WBTC presiahol 38 % Core BTC — presuň prebytok do Cold Storage',
+      message: input.skimWithdrawPaused
+        ? 'SKIM & LOCK: Výber z Aave pozastavený (LTV nad cieľom) — na vyrovnanie 67/33 smeruj nové týždenné DCA nákupy priamo do Cold Storage.'
+        : 'SKIM & LOCK: ARB WBTC presiahol 38 % Core BTC — presuň prebytok do Cold Storage',
     });
   }
 

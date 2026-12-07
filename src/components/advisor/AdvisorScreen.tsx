@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -31,6 +31,7 @@ import type { CapitulationEngineResult } from '@/lib/capitulationEngine';
 import type { ScoringEngineResult } from '@/lib/scoringEngine';
 import type { ExecutionPlanResult } from '@/lib/executionEngine';
 import { formatAmmoPace, syncAmmoPaceText, type VaultEngineResult } from '@/lib/vaultEngine';
+import { mvrvTone, pickMvrv, readRealizedLastKnown, writeRealizedLastKnown } from '@/lib/phase6/mvrv';
 import type { PortfolioAndRotationResult } from '@/lib/rotationEngine';
 import type { DefiSaverLeverageResult } from '@/lib/leverageEngine';
 import { computeBtcBuySplit } from '@/lib/leverageEngine';
@@ -177,6 +178,14 @@ export function AdvisorScreen({
   };
 
   const drip = vault.weeklyDrip;
+  // Phase 6: MVRV = BTC / on-chain Realized Price (last known realized price as fallback, never the 200W SMA)
+  const mvrv = useMemo(
+    () => pickMvrv(market?.btc_price_usd, market?.btc_realized_price, market?.mvrv_source, readRealizedLastKnown(), Date.now()),
+    [market?.btc_price_usd, market?.btc_realized_price, market?.mvrv_source],
+  );
+  useEffect(() => {
+    if (mvrv.next && !mvrv.isLastKnown) writeRealizedLastKnown(mvrv.next);
+  }, [mvrv]);
   const activeMacroShield =
     briefingUnconfigured?.macroShieldActive ?? latestBriefing?.macro_shield_active ?? false;
   const activeMacroReasons =
@@ -507,16 +516,16 @@ export function AdvisorScreen({
                 {formatPriceUsd(capitulation.anchorPriceUsd)}
               </span>
             </p>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <span
-                className={`text-[11px] font-medium data-value ${
+                className={`text-[11px] font-medium data-value whitespace-nowrap ${
                   capitulation.distancePct < 0 ? 'text-emerald-400' : 'text-zinc-300'
                 }`}
               >
                 Vzdialenosť: {formatPct(capitulation.distancePct, 1, true)}
               </span>
               {capitulation.acceleratorBadgeSk && (
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                <span className="whitespace-nowrap text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                   {drip?.acceleratorBadgeSk ?? capitulation.acceleratorBadgeSk}
                 </span>
               )}
@@ -598,6 +607,25 @@ export function AdvisorScreen({
               <span>F&amp;G</span>
               <strong className={`font-semibold data-value ${fearGreedToneClass}`}>
                 {fearGreedVal !== null ? `${fearGreedVal}/100` : '—'}
+              </strong>
+            </div>
+
+            <div
+              data-testid="mvrv-pill"
+              title={mvrv.isLastKnown ? 'BTC / Realized Price (posledná známa Realized Price)' : 'BTC / Realized Price (bitcoin-data.com)'}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] whitespace-nowrap ${
+                mvrv.value === null
+                  ? 'border-white/[0.08] bg-white/[0.04] text-zinc-400'
+                  : mvrvTone(mvrv.value) === 'GREEN'
+                    ? 'border-emerald-500/30 bg-emerald-500/12 text-emerald-300'
+                    : mvrvTone(mvrv.value) === 'HOT'
+                      ? 'border-orange-500/40 bg-orange-500/12 text-orange-300'
+                      : 'border-white/[0.08] bg-white/[0.04] text-zinc-300'
+              }`}
+            >
+              <span>MVRV</span>
+              <strong className="font-semibold data-value">
+                {mvrv.value !== null ? `${mvrv.value.toFixed(2)}${mvrv.isLastKnown ? ' (posl. známa)' : ''}` : '—'}
               </strong>
             </div>
 
@@ -1349,11 +1377,11 @@ export function AdvisorScreen({
                           }
                           className="w-full px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-white/[0.02] transition"
                         >
-                          <span className="flex items-center gap-2 min-w-0">
+                          <span className="flex items-center gap-2 min-w-0 text-left">
                             <TokenLogo symbol={row.asset.symbol} size="xs" />
-                            <strong className="text-zinc-200">{row.asset.symbol}</strong>
-                            <span className="text-[11px] text-zinc-500 truncate">
-                              · Pozastavené → presmerované do BTC
+                            <span className="min-w-0">
+                              <strong className="block text-zinc-200">{row.asset.symbol}</strong>
+                              <span className="block text-[10px] text-zinc-500 leading-tight">Pozastavené → do BTC</span>
                             </span>
                           </span>
                           <span className="inline-flex items-center gap-1 text-[10px] text-sky-300 shrink-0">
@@ -1463,14 +1491,16 @@ export function AdvisorScreen({
                     key={row.asset.symbol}
                     className="obsidian-tile p-3 text-xs space-y-1.5"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <TokenLogo symbol={row.asset.symbol} size="xs" />
-                        <span className="font-semibold text-white">{row.asset.symbol}</span>
-                        <NetworkBadge network={row.asset.network} />
-                        <span className="text-[10px] text-zinc-500">{row.asset.category}</span>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <TokenLogo symbol={row.asset.symbol} size="xs" />
+                          <span className="font-semibold text-white">{row.asset.symbol}</span>
+                          <NetworkBadge network={row.asset.network} />
+                        </div>
+                        <span data-testid={`score-category-${row.asset.symbol}`} className="mt-0.5 inline-block text-[10px] text-zinc-500">{row.asset.category}</span>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0 data-value">
+                      <div className="flex items-center gap-2 shrink-0 whitespace-nowrap data-value">
                         <span className="text-zinc-300">{formatPriceUsd(m?.price_usd)}</span>
                         <span
                           className={`font-semibold ${

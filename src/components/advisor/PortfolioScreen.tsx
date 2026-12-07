@@ -36,7 +36,7 @@ import type {
   MarketCache,
 } from '@/lib/advisorAssets';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
-import type { BenchmarkTimeSeriesPoint, PortfolioAndRotationResult } from '@/lib/rotationEngine';
+import { SKIM_PAUSED_MESSAGE_SK, type BenchmarkTimeSeriesPoint, type PortfolioAndRotationResult } from '@/lib/rotationEngine';
 import type { CapitulationEngineResult } from '@/lib/capitulationEngine';
 import type { DefiSaverLeverageResult } from '@/lib/leverageEngine';
 import type { VaultEngineResult } from '@/lib/vaultEngine';
@@ -441,7 +441,7 @@ export function PortfolioScreen({
               className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-sky-300 text-xs font-medium transition"
             >
               <Upload className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Import CSV / JSON</span>
+              <span className="whitespace-nowrap" title="Import CSV / JSON">Import</span>
             </button>
             <button
               type="button"
@@ -772,11 +772,17 @@ export function PortfolioScreen({
             {custody.skimAndLockAlert && (
               <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-200 flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <span>
-                  <strong>SKIM &amp; LOCK:</strong> Čistý Arbitrum WBTC tvorí {custody.arbSharePct.toFixed(1)} % Core BTC
-                  (&gt; 38 %). Presuň prebytok {formatBtc(custody.excessArbWbtc, 6)} ({formatUsd(custody.excessArbWbtcUsd, 0)})
-                  do Cold Storage.
-                </span>
+                {custody.skimWithdrawPaused ? (
+                  <span data-testid="skim-paused">
+                    <strong>SKIM &amp; LOCK:</strong> {SKIM_PAUSED_MESSAGE_SK}
+                  </span>
+                ) : (
+                  <span>
+                    <strong>SKIM &amp; LOCK:</strong> Čistý Arbitrum WBTC tvorí {custody.arbSharePct.toFixed(1)} % Core BTC
+                    (&gt; 38 %). Presuň prebytok {formatBtc(custody.excessArbWbtc, 6)} ({formatUsd(custody.excessArbWbtcUsd, 0)})
+                    do Cold Storage.
+                  </span>
+                )}
               </div>
             )}
 
