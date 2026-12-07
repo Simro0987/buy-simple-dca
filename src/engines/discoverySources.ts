@@ -132,6 +132,7 @@ export async function fetchCryptoCandidates(): Promise<DiscoveryCandidate[]> {
       change30dPct: m.price_change_percentage_30d_in_currency ?? null,
       change1yPct: m.price_change_percentage_1y_in_currency ?? null,
       source: 'DefiLlama + CoinGecko',
+      geckoId: m.id,
     });
   }
   return out;
@@ -156,7 +157,23 @@ export const TRADFI_UNIVERSE: ReadonlyArray<{ symbol: string; name: string; yaho
   { symbol: 'AAPLx', name: 'Apple xStock', yahoo: 'AAPL', mint: 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp', assetClass: 'TOKENIZED_STOCK' },
   { symbol: 'MSFTx', name: 'Microsoft xStock', yahoo: 'MSFT', mint: 'XspzcW1PRtgf6Wj92HCiZdjzKCyFekVD8P5Ueh3dRMX', assetClass: 'TOKENIZED_STOCK' },
   { symbol: 'TSLAx', name: 'Tesla xStock', yahoo: 'TSLA', mint: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', assetClass: 'TOKENIZED_STOCK' },
+  // Phase 3 — verified on-chain: same Backed mint authority (7pt9tkct…) as SPYx/AAPLx and Token-2022
+  // metadata URI on the issuer domain xstocks-metadata.backed.fi; live Solana DEX liquidity (DexScreener).
+  { symbol: 'GOOGLx', name: 'Alphabet xStock', yahoo: 'GOOGL', mint: 'XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN', assetClass: 'TOKENIZED_STOCK' },
+  { symbol: 'AMZNx', name: 'Amazon xStock', yahoo: 'AMZN', mint: 'Xs3eBt7uRfJX8QUs4suhyU8p2M6DoUDrJyWBa8LLZsg', assetClass: 'TOKENIZED_STOCK' },
+  { symbol: 'NVDAx', name: 'NVIDIA xStock', yahoo: 'NVDA', mint: 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh', assetClass: 'TOKENIZED_STOCK' },
+  { symbol: 'METAx', name: 'Meta xStock', yahoo: 'META', mint: 'Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu', assetClass: 'TOKENIZED_STOCK' },
 ];
+
+/** DexScreener fallback (keyless): price of the deepest Solana pool + summed liquidity. */
+async function dexScreenerSolana(mint: string): Promise<{ usdPrice: number; liquidity: number | null } | null> {
+  const j = await getJson<{ pairs?: Array<{ chainId?: string; priceUsd?: string; liquidity?: { usd?: number } }> | null }>(`https://api.dexscreener.com/latest/dex/tokens/${mint}`);
+  const pairs = (j?.pairs ?? []).filter((p) => p.chainId === 'solana' && Number(p.priceUsd) > 0);
+  if (pairs.length === 0) return null;
+  pairs.sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0));
+  const liq = pairs.reduce((s, p) => s + (p.liquidity?.usd ?? 0), 0);
+  return { usdPrice: Number(pairs[0].priceUsd), liquidity: liq > 0 ? Math.round(liq) : null };
+}
 
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
@@ -167,8 +184,8 @@ export async function fetchTradFiCandidates(): Promise<DiscoveryCandidate[]> {
   const prices = await fetchJupiterPrices(TRADFI_UNIVERSE.map((t) => t.mint));
   const out: DiscoveryCandidate[] = [];
   for (const t of TRADFI_UNIVERSE) {
-    const p = prices[t.mint];
-    if (!p) continue;
+    const p = prices[t.mint] ?? (await dexScreenerSolana(t.mint));
+    if (!p) continue; // no live price → not scanned (never invented)
     const candles = await fetchYahooViaProxy(t.yahoo).catch(() => null);
     const closes = candles?.map((c) => c.close) ?? [];
     const last = closes.at(-1) ?? null;
@@ -193,7 +210,7 @@ export async function fetchTradFiCandidates(): Promise<DiscoveryCandidate[]> {
       athChangePct: ath && last ? (last / ath - 1) * 100 : null,
       change30dPct: ch(at(21)),
       change1yPct: ch(at(252)),
-      source: 'Jupiter + Yahoo (5R)',
+      source: prices[t.mint] ? 'Jupiter + Yahoo (5R)' : 'DexScreener + Yahoo (5R)',
     });
   }
   return out;

@@ -11,6 +11,7 @@
 
 import type { AssetCategory } from '@/lib/advisorAssets';
 import type { NetworkId } from './curatorEngine';
+import { isBtcBleeder } from './btcRelative';
 
 export type AssetClass = 'CRYPTO' | 'TOKENIZED_STOCK' | 'TOKENIZED_ETF' | 'TOKENIZED_COMMODITY';
 
@@ -35,6 +36,8 @@ export interface DiscoveryCandidate {
   change30dPct: number | null;
   change1yPct: number | null;
   source: string;
+  /** CoinGecko id (90D TOKEN/BTC fallback) */
+  geckoId?: string | null;
 }
 
 export type SecurityStatus = 'PASS' | 'FAIL' | 'UNKNOWN';
@@ -88,7 +91,7 @@ export function parseGoPlus(r: Record<string, unknown> | null | undefined): Secu
 }
 
 /** Issuer controls that are standard for regulated tokenized stocks (xStocks / Backed) — not a scam signal there. */
-const ISSUER_EXPECTED_RISKS = [/mint authority/i, /freeze authority/i, /permanent (control|delegate)/i, /top 10 holders/i, /single holder/i, /mutable metadata/i];
+const ISSUER_EXPECTED_RISKS = [/mint authority/i, /freeze authority/i, /permanent (control|delegate)/i, /top 10 holders/i, /single holder/i, /high ownership/i, /mutable metadata/i];
 
 /**
  * RugCheck /report/summary. `danger` risks fail. With `issuerTokenized` (verified xStock mint) the
@@ -164,7 +167,7 @@ export function valueCandidate(c: DiscoveryCandidate): Valuation {
     intrinsic = c.trendValueUsd;
     method = 'TREND_VALUE_PROXY';
     fundamentals = c.assetClass === 'TOKENIZED_ETF' ? 75 : c.assetClass === 'TOKENIZED_COMMODITY' ? 70 : 60;
-    noteSk = 'Proxy: 5R medián (bez EPS — chýba bezplatný zdroj)';
+    noteSk = '5-ročný medián ceny (bez P/E — chýba bezplatný EPS zdroj)';
   }
 
   if (intrinsic === null || !c.priceUsd) {
@@ -216,6 +219,7 @@ export interface WatchItem {
   marginOfSafetyPct: number;
   noteSk: string;
   security: SecurityReport;
+  geckoId?: string | null;
   stage: WatchStage;
   addedAt: string;
   updatedAt: string;
@@ -265,6 +269,7 @@ export function reconcileWatchlist(prev: readonly WatchItem[], evaluated: readon
       marginOfSafetyPct: e.v.marginOfSafetyPct!,
       noteSk: e.v.noteSk,
       security: e.sec,
+      geckoId: e.c.geckoId ?? null,
       stage: e.v.distanceToEntryPct! <= NEAR_ENTRY_PCT ? 'NEAR_ENTRY' : 'WATCH',
       addedAt: base?.addedAt ?? nowIso,
       updatedAt: nowIso,
@@ -405,6 +410,7 @@ export interface DynamicPosition {
   lastPriceUsd: number;
   scoreAtAdd: number;
   addedAt: string;
+  geckoId?: string | null;
 }
 
 const sameToken = (w: { address: string | null; symbol: string }, t: WalletTokenLike) =>
@@ -436,6 +442,7 @@ export function autoSyncNewPositions(
       lastPriceUsd: t.priceUsd > 0 ? t.priceUsd : w.priceUsd,
       scoreAtAdd: w.score,
       addedAt: nowIso,
+      geckoId: w.geckoId ?? null,
     });
   }
   return out;
@@ -456,6 +463,35 @@ export interface RemovalSuggestion {
   targetSk: 'Core BTC' | 'sUSDS';
   pnlPct: number | null;
   realizesLoss: boolean;
+  /** DISCOVERY = Auto-Sync position (removed after confirmation + balance < $1); CORE_ALT = base advisor altcoin */
+  kind?: 'DISCOVERY' | 'CORE_ALT';
+  vsBtc90dPct?: number | null;
+}
+
+export interface HeldAltcoin {
+  symbol: string;
+  valueUsd: number;
+  pnlPct: number | null;
+  vsBtc90dPct: number | null;
+  /** strength 0–100 (discovery score) or null when unknown */
+  score: number | null;
+  weakFundamentals: boolean;
+}
+
+/** Base advisor altcoins: flag a long-term BTC bleeder without strong fundamentals (90D ≤ −25 %). */
+export function suggestHeldAltcoinRemovals(held: readonly HeldAltcoin[]): RemovalSuggestion[] {
+  return held
+    .filter((h) => h.valueUsd >= 1 && isBtcBleeder(h.vsBtc90dPct, h.weakFundamentals ? 0 : h.score))
+    .map((h) => ({
+      id: `core:${h.symbol}`,
+      symbol: h.symbol,
+      reasonSk: `Krváca voči BTC (${r2(h.vsBtc90dPct!)} % za 90 d) · ${h.weakFundamentals ? 'slabé fundamenty' : h.score === null ? 'skóre nedostupné' : `skóre ${h.score}`}`,
+      targetSk: 'Core BTC' as const,
+      pnlPct: h.pnlPct === null ? null : r2(h.pnlPct),
+      realizesLoss: (h.pnlPct ?? 0) < 0,
+      kind: 'CORE_ALT' as const,
+      vsBtc90dPct: h.vsBtc90dPct,
+    }));
 }
 
 export function suggestRemovals(
@@ -475,10 +511,10 @@ export function suggestRemovals(
       reason = `Bezpečnostný flag: ${h.securityFlags.join(', ')}`;
       target = 'sUSDS';
     } else if (h?.scoreNow !== null && h?.scoreNow !== undefined && h.scoreNow < REMOVE_SCORE) reason = `Stráca tézu (skóre ${h.scoreNow})`;
-    else if (h?.vsBtc90dPct !== null && h?.vsBtc90dPct !== undefined && h.vsBtc90dPct <= -30) reason = `Krváca voči BTC (${r2(h.vsBtc90dPct)} % za 90 d)`;
+    else if (h && isBtcBleeder(h.vsBtc90dPct, h.scoreNow)) reason = `Krváca voči BTC (${r2(h.vsBtc90dPct!)} % za 90 d) · ${h.scoreNow === null ? 'skóre nedostupné' : `skóre ${h.scoreNow}`}`;
     else if (slotsFull && weakest?.id === p.id && bestWaitingScore !== null && bestWaitingScore >= (h?.scoreNow ?? p.scoreAtAdd) + 20)
       reason = `Slot pre výrazne lepšieho kandidáta (skóre ${bestWaitingScore})`;
-    if (reason) out.push({ id: p.id, symbol: p.symbol, reasonSk: reason, targetSk: target, pnlPct, realizesLoss: (pnlPct ?? 0) < 0 });
+    if (reason) out.push({ id: p.id, symbol: p.symbol, reasonSk: reason, targetSk: target, pnlPct, realizesLoss: (pnlPct ?? 0) < 0, kind: 'DISCOVERY', vsBtc90dPct: h?.vsBtc90dPct ?? null });
   }
   return out;
 }
