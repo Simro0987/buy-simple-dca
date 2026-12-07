@@ -9,6 +9,8 @@ import { buildTodayVerdict } from '@/lib/phase1/today';
 import { planSnowball } from '@/lib/phase1/snowball';
 import { suggestBatchTransfers } from '@/lib/phase1/batchTransfers';
 import { useLiveApy } from './useLiveApy';
+import { aaveAccountMetrics, multiCollateralView } from '@/lib/phase7/aaveAccount';
+import { planLoanShift } from '@/lib/phase7/loanShifter';
 
 export type Advisor = ReturnType<typeof useAdvisorState>;
 
@@ -19,7 +21,10 @@ export function usePhase1(a: Advisor) {
   const m = a.marketCache;
   const assets = m?.payload?.assets;
   const btcPx = m?.btc_price_usd ?? null;
-  const { kaminoBorrow } = useLiveApy();
+  const { kaminoBorrow, shifter } = useLiveApy();
+  // Phase 7: live Aave V3 (Arbitrum) account — Smart Wallet from Settings, else the main Arbitrum address
+  const liveAave = a.walletDrift.latestDefiSaver;
+  const liveWstEth = liveAave?.collateralWstEth ?? 0;
 
   const gate = useMemo(
     () => evaluateMacroGate(btcPx, m?.btc_200w_sma ?? null, a.cycle.above200wSma),
@@ -34,10 +39,17 @@ export function usePhase1(a: Advisor) {
     const sBtc = a.cycle.sBtc;
     const heldQty = (sym: 'BTC' | 'wstETH' | 'SOL') => a.portfolio.dcaBySymbol?.[sym]?.quantity ?? 0;
     const pos = (k: LeverageAssetKey) => a.leveragePositions[k] ?? { collateralQty: 0, debtUsd: 0 };
+    // Phase 7: shared Aave account with 2+ collaterals → the one on-chain debt is split pro-rata by supplied USD,
+    // so every box shows the same account LTV as DeFi Saver (no false per-asset alarms)
+    const wbtcUsdLive = (liveAave?.collateralWbtc ?? 0) * (btcPx ?? 0);
+    const wstUsdLive = liveWstEth * (px('wstETH') ?? 0);
+    const multi = !!liveAave && liveAave.collateralWbtc > 0 && liveWstEth > 0 && wbtcUsdLive + wstUsdLive > 0;
+    const liveDebt = liveAave ? (liveAave.totalDebtBaseUsd ?? liveAave.debtUsd) : 0;
+    const share = (usd: number) => (multi ? (liveDebt * usd) / (wbtcUsdLive + wstUsdLive) : null);
     const boxes: Record<LeverageAssetKey, LeverageBox> = {
       WBTC: evaluateLeverageBox('WBTC', {
-        collateralQty: a.systemState.defi_collateral_wbtc,
-        debtUsd: a.systemState.defi_debt_usdc,
+        collateralQty: multi ? liveAave!.collateralWbtc : a.systemState.defi_collateral_wbtc,
+        debtUsd: share(wbtcUsdLive) ?? a.systemState.defi_debt_usdc,
         priceUsd: btcPx,
         borrowApyPct: apy,
         sBtc,
@@ -45,14 +57,17 @@ export function usePhase1(a: Advisor) {
         heldQty: heldQty('BTC') + (a.systemState.cold_storage_btc ?? 0),
         totalQty: a.portfolio.custody.coldStorageBtc + a.portfolio.custody.arbWbtc,
       }),
+      // Phase 7: on-chain aArbWstETH supply always counts (never 'Žiadna pozícia' when wstETH is supplied)
       wstETH: evaluateLeverageBox('wstETH', {
         ...pos('wstETH'),
+        collateralQty: Math.max(pos('wstETH').collateralQty, liveWstEth),
+        debtUsd: share(wstUsdLive) ?? pos('wstETH').debtUsd,
         priceUsd: px('wstETH'),
         borrowApyPct: apy,
         sBtc,
         depositQty: px('wstETH') ? orderUsd('wstETH') / px('wstETH')! : 0,
-        heldQty: heldQty('wstETH'),
-        totalQty: heldQty('wstETH'),
+        heldQty: Math.max(heldQty('wstETH'), liveWstEth),
+        totalQty: Math.max(heldQty('wstETH'), liveWstEth),
       }),
       // Kamino USDC borrow APY live from DefiLlama (last-known fallback); price = SOL (qty entered in SOL)
       JitoSOL: evaluateLeverageBox('JitoSOL', {
@@ -66,7 +81,59 @@ export function usePhase1(a: Advisor) {
       }),
     };
     return boxes;
-  }, [a.execution.orders, assets, a.leverage.aaveUsdcBorrowApy, a.cycle.sBtc, a.leveragePositions, a.systemState.defi_collateral_wbtc, a.systemState.defi_debt_usdc, a.systemState.cold_storage_btc, a.portfolio.dcaBySymbol, a.portfolio.custody, btcPx, kaminoBorrow]);
+  }, [a.execution.orders, assets, a.leverage.aaveUsdcBorrowApy, a.cycle.sBtc, a.leveragePositions, a.systemState.defi_collateral_wbtc, a.systemState.defi_debt_usdc, a.systemState.cold_storage_btc, a.portfolio.dcaBySymbol, a.portfolio.custody, btcPx, kaminoBorrow, liveWstEth, liveAave]);
+
+  // Phase 7: shared multi-collateral Aave V3 account, 1:1 with DeFi Saver (on-chain base values)
+  const aaveAccount = useMemo(() => {
+    if (!liveAave) return null;
+    const C = liveAave.totalCollateralBaseUsd ?? liveAave.collateralUsd;
+    if (!(C > 0)) return null;
+    const hf = liveAave.healthFactorExact ?? liveAave.healthFactor;
+    const metrics = aaveAccountMetrics({
+      totalCollateralBaseUsd: C,
+      totalDebtBaseUsd: liveAave.totalDebtBaseUsd ?? liveAave.debtUsd,
+      liquidationThresholdPct: liveAave.liquidationThresholdPct,
+      healthFactor: hf,
+    });
+    const view = multiCollateralView(
+      [
+        { symbol: 'WBTC', qty: liveAave.collateralWbtc, priceUsd: btcPx },
+        { symbol: 'wstETH', qty: liveWstEth, priceUsd: assets?.wstETH?.price_usd ?? null },
+      ],
+      metrics.healthFactor,
+    );
+    return {
+      metrics,
+      view,
+      collateralUsd: C,
+      debtUsd: liveAave.totalDebtBaseUsd ?? liveAave.debtUsd,
+      liquidationThresholdPct: liveAave.liquidationThresholdPct,
+      readFrom: liveAave.readFrom ?? 'SMART_WALLET',
+      address: liveAave.walletAddress,
+      syncedAt: liveAave.syncedAt,
+    };
+  }, [liveAave, liveWstEth, btcPx, assets]);
+
+  // Phase 7: Loan Shifter (DefiLlama free /lendBorrow + /pools), break-even guarded
+  const loanShift = useMemo(() => {
+    const wbtcQty = liveAave?.collateralWbtc ?? a.systemState.defi_collateral_wbtc ?? 0;
+    const wstQty = Math.max(liveWstEth, a.leveragePositions.wstETH?.collateralQty ?? 0);
+    const wstPx = assets?.wstETH?.price_usd ?? 0;
+    const wbtcUsd = wbtcQty * (btcPx ?? 0);
+    const wstUsd = wstQty * wstPx;
+    const collateral = wbtcUsd >= wstUsd || wstUsd === 0 ? 'WBTC' : 'wstETH';
+    const debtUsd = liveAave ? (liveAave.totalDebtBaseUsd ?? liveAave.debtUsd) : (a.systemState.defi_debt_usdc ?? 0);
+    const plan = planLoanShift(shifter.markets, {
+      protocol: 'Aave V3',
+      chain: 'Arbitrum',
+      collateral,
+      debt: 'USDC',
+      collateralUsd: collateral === 'WBTC' ? wbtcUsd : wstUsd,
+      debtUsd,
+      currentBorrowApyPct: a.leverage.aaveUsdcBorrowApy ?? null,
+    });
+    return { ...plan, lastKnown: shifter.lastKnown, at: shifter.at };
+  }, [shifter, liveAave, liveWstEth, a.systemState.defi_collateral_wbtc, a.systemState.defi_debt_usdc, a.leveragePositions.wstETH, a.leverage.aaveUsdcBorrowApy, assets, btcPx]);
 
   const nearLiq = Object.values(leverageBoxes).filter((b) => b.nearLiquidation);
   const borrowBrake = Object.values(leverageBoxes).some((b) => !b.newBorrowAllowed);
@@ -150,5 +217,5 @@ export function usePhase1(a: Advisor) {
     [a.cycle.sBtc, a.portfolio.dcaHoldings, a.systemState.defi_debt_usdc, a.leveragePositions, a.vault.holdings],
   );
 
-  return { gate, smartTiming, kaminoBorrow, leverageBoxes, nearLiq, borrowBrake, today, snowball, batches, buyTimer, profitDrip };
+  return { gate, smartTiming, kaminoBorrow, leverageBoxes, nearLiq, borrowBrake, today, snowball, batches, buyTimer, profitDrip, aaveAccount, loanShift };
 }

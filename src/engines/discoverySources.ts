@@ -90,6 +90,9 @@ const PLATFORM_NET: Record<string, NetworkId> = {
   base: 'BASE',
   'binance-smart-chain': 'BNB',
   solana: 'SOLANA',
+  'optimistic-ethereum': 'OPTIMISM',
+  'polygon-pos': 'POLYGON',
+  avalanche: 'AVALANCHE',
   ethereum: 'ETHEREUM',
 };
 
@@ -180,8 +183,33 @@ const median = (xs: number[]) => {
   return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null;
 };
 
+export interface SecFundamentalsFile {
+  source: string;
+  generatedAt: string;
+  tickers: Record<string, { epsTtm: number | null; roePct: number | null; epsGrowth5yPct: number | null; epsPeriodEnd: string | null }>;
+}
+/** Filed numbers older than this are treated as unavailable → `Fallback: 5R medián ceny`. */
+export const SEC_FUNDAMENTALS_MAX_AGE_DAYS = 200;
+const SEC_FILE_PATH = 'public/fundamentals/xstocks.json';
+const SEC_FILE_RAW = `https://raw.githubusercontent.com/Simro0987/buy-simple-dca/main/${SEC_FILE_PATH}`;
+
+export function usableSecFundamentals(f: SecFundamentalsFile | null, now = Date.now()): SecFundamentalsFile | null {
+  if (!f || typeof f !== 'object' || !f.tickers || typeof f.generatedAt !== 'string') return null;
+  const age = (now - Date.parse(f.generatedAt)) / 86400000;
+  return Number.isFinite(age) && age >= 0 && age <= SEC_FUNDAMENTALS_MAX_AGE_DAYS ? f : null;
+}
+
+/**
+ * Phase 7 — real EPS/ROE (SEC EDGAR XBRL, refreshed weekly by .github/workflows/sec-fundamentals.yml).
+ * Yahoo quoteSummary needs a crumb + cookie (401 from browsers) and market-proxy (Supabase) is left untouched,
+ * so the keyless SEC file is read from the public repo (CORS *) with the bundled copy as a second source.
+ */
+export async function fetchSecFundamentals(): Promise<SecFundamentalsFile | null> {
+  return usableSecFundamentals(await getJson<SecFundamentalsFile>(SEC_FILE_RAW)) ?? usableSecFundamentals(await getJson<SecFundamentalsFile>('/fundamentals/xstocks.json'));
+}
+
 export async function fetchTradFiCandidates(): Promise<DiscoveryCandidate[]> {
-  const prices = await fetchJupiterPrices(TRADFI_UNIVERSE.map((t) => t.mint));
+  const [prices, sec] = await Promise.all([fetchJupiterPrices(TRADFI_UNIVERSE.map((t) => t.mint)), fetchSecFundamentals().catch(() => null)]);
   const out: DiscoveryCandidate[] = [];
   for (const t of TRADFI_UNIVERSE) {
     const p = prices[t.mint] ?? (await dexScreenerSolana(t.mint));
@@ -207,17 +235,20 @@ export async function fetchTradFiCandidates(): Promise<DiscoveryCandidate[]> {
       ownerEarningsUsd: null,
       earningsGrowthPct: null,
       trendValueUsd: closes.length >= 250 ? median(closes) : null,
+      ...(t.assetClass === 'TOKENIZED_STOCK' && sec?.tickers?.[t.yahoo]
+        ? { epsTtm: sec.tickers[t.yahoo].epsTtm, roePct: sec.tickers[t.yahoo].roePct, epsGrowth5yPct: sec.tickers[t.yahoo].epsGrowth5yPct }
+        : {}),
       athChangePct: ath && last ? (last / ath - 1) * 100 : null,
       change30dPct: ch(at(21)),
       change1yPct: ch(at(252)),
-      source: prices[t.mint] ? 'Jupiter + Yahoo (5R)' : 'DexScreener + Yahoo (5R)',
+      source: `${prices[t.mint] ? 'Jupiter' : 'DexScreener'} + ${t.assetClass === 'TOKENIZED_STOCK' && sec?.tickers?.[t.yahoo]?.epsTtm != null ? 'SEC EDGAR (TTM)' : 'Yahoo (5R)'}`,
     });
   }
   return out;
 }
 
 /** Live DEX liquidity (DexScreener, keyless): sum of the token's pools on its network. */
-const DEXSCREENER_CHAIN: Partial<Record<NetworkId, string>> = { ARBITRUM: 'arbitrum', BASE: 'base', BNB: 'bsc', SOLANA: 'solana', ETHEREUM: 'ethereum' };
+const DEXSCREENER_CHAIN: Partial<Record<NetworkId, string>> = { ARBITRUM: 'arbitrum', BASE: 'base', BNB: 'bsc', SOLANA: 'solana', OPTIMISM: 'optimism', POLYGON: 'polygon', AVALANCHE: 'avalanche', ETHEREUM: 'ethereum' };
 export async function fetchDexLiquidityUsd(network: NetworkId, address: string): Promise<number | null> {
   const chain = DEXSCREENER_CHAIN[network];
   if (!chain) return null;

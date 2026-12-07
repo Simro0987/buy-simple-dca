@@ -61,19 +61,20 @@ describe('Phase 6 — MVRV pill', () => {
 });
 
 describe('Phase 6 — smooth profit drip + alt exit + loss lock', () => {
-  it('0 % at S_BTC 65 → 15 %/week at 90+, continuous in 0.1 % steps', () => {
+  it('0 % at S_BTC 62 → 15 %/week at 85+, continuous in 0.1 % steps (Phase 7)', () => {
     expect(profitDripPct(60)).toBe(0);
-    expect(profitDripPct(65)).toBe(0);
-    expect(profitDripPct(77.5)).toBe(7.5);
-    expect(profitDripPct(90)).toBe(15);
+    expect(profitDripPct(62)).toBe(0);
+    expect(profitDripPct(73.5)).toBe(7.5);
+    expect(profitDripPct(85)).toBe(15);
     expect(profitDripPct(99)).toBe(15);
-    for (let s = 65; s < 90; s += 0.5) expect(Math.abs(profitDripPct(s + 0.5) - profitDripPct(s))).toBeLessThanOrEqual(0.31);
+    for (let s = 62; s < 85; s += 0.5) expect(Math.abs(profitDripPct(s + 0.5) - profitDripPct(s))).toBeLessThanOrEqual(0.41);
   });
-  it('alt caps glide to 0 above S_BTC 75 (no step)', () => {
+  it('alt caps glide 100 % at S_BTC 70 → 0 % at 88 (no step, Phase 7)', () => {
+    expect(altExitCapFactor(65)).toBe(1);
     expect(altExitCapFactor(70)).toBe(1);
-    expect(altExitCapFactor(75)).toBe(1);
-    expect(altExitCapFactor(85)).toBeCloseTo(0.5, 9);
-    expect(altExitCapFactor(95)).toBe(0);
+    expect(altExitCapFactor(79)).toBeCloseTo(0.5, 9);
+    expect(altExitCapFactor(88)).toBe(0);
+    for (let s = 70; s < 88; s += 0.5) expect(altExitCapFactor(s) - altExitCapFactor(s + 0.5)).toBeLessThanOrEqual(0.03);
   });
   it('plan: unwind DeFi first, then 80/20 vault by targets; losers never sold', () => {
     const p = planProfitDrip({
@@ -96,7 +97,7 @@ describe('Phase 6 — smooth profit drip + alt exit + loss lock', () => {
   });
   it('loss lock badge only late in cycle, alts in loss', () => {
     expect(lossLockBadge(80, 'HIGH_BETA', -3)).toBe(LOSS_LOCK_BADGE_SK);
-    expect(lossLockBadge(70, 'HIGH_BETA', -3)).toBeNull();
+    expect(lossLockBadge(68, 'HIGH_BETA', -3)).toBeNull();
     expect(lossLockBadge(80, 'CORE', -3)).toBeNull();
     expect(lossLockBadge(80, 'SATELLITE', 4)).toBeNull();
   });

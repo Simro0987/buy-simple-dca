@@ -57,7 +57,7 @@ export function WatchlistPanel({ p2 }: { p2: ReturnType<typeof usePhase2> }) {
                   {w.roleSk} · cena {fmtPx(w.priceUsd)} · vstup {fmtPx(w.entryPriceUsd)} · {w.stage === 'NEAR_ENTRY' ? 'v zóne' : `+${fmtPct(w.distanceToEntryPct, 1)} nad vstupom`}
                 </p>
                 <p className="text-[10px] text-zinc-500 break-words">
-                  {w.noteSk} · MoS {fmtPct(w.marginOfSafetyPct, 1)} · {w.security.source} ✓
+                  {w.noteSk} · MoS {fmtPct(w.marginOfSafetyPct, 1, true)} · {w.security.source} ✓
                 </p>
                 {w.stage === 'NEAR_ENTRY' && pr && (
                   <span className={`inline-block text-[10px] px-1.5 py-0.5 rounded border ${STATUS_TONE[pr.status]}`}>

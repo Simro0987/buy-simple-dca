@@ -4,13 +4,15 @@
 // Valuation (Graham / Buffett):
 //  · Crypto: owner earnings = annualized holders revenue (DefiLlama dailyHoldersRevenue × 365/30).
 //    Graham value V = E × (8.5 + 2g), g = earnings growth % (30d vs 1y monthly average, clamped 0–15).
-//  · Tokenized stocks / ETFs / commodities: no free keyless EPS source → conservative trend value
-//    (5Y median close, Yahoo via market-proxy) — clearly labelled as a proxy.
+//  · Tokenized stocks (Phase 7): real TTM EPS + ROE from SEC EDGAR XBRL (10-K/10-Q, free, no key) →
+//    P/E = live xStock price / EPS, Graham V = EPS × (8.5 + 2g), g = 5Y EPS CAGR clamped 0–10 (Buffett-conservative),
+//    ROE as the Buffett quality score. When the fundamentals file is unavailable → 5Y median close
+//    (Yahoo via market-proxy), clearly labelled `Fallback: 5R medián ceny`. ETFs / commodities keep the trend value.
 //  · Entry price = intrinsic value × (1 − 30 % Margin of Safety).
 // Mandatory security: GoPlus (EVM) / RugCheck (Solana) — honeypot, high tax, suspicious contract, low liquidity.
 
 import type { AssetCategory } from '@/lib/advisorAssets';
-import type { NetworkId } from './curatorEngine';
+import { dcaNetworkBanReason, isDcaNetworkAllowed, type NetworkId } from './curatorEngine';
 import { isBtcBleeder } from './btcRelative';
 
 export type AssetClass = 'CRYPTO' | 'TOKENIZED_STOCK' | 'TOKENIZED_ETF' | 'TOKENIZED_COMMODITY';
@@ -32,6 +34,10 @@ export interface DiscoveryCandidate {
   earningsGrowthPct: number | null;
   /** TradFi proxy: per-unit trend value (5Y median close) */
   trendValueUsd: number | null;
+  /** Phase 7 — real stock fundamentals (SEC EDGAR, TTM). Absent / null → fallback valuation. */
+  epsTtm?: number | null;
+  roePct?: number | null;
+  epsGrowth5yPct?: number | null;
   athChangePct: number | null;
   change30dPct: number | null;
   change1yPct: number | null;
@@ -116,7 +122,10 @@ export function parseRugCheck(r: Record<string, unknown> | null | undefined, opt
 export type TechnicalState = 'DOWNTREND' | 'BASING' | 'UPTREND' | 'OVERHEATED' | 'UNKNOWN';
 
 export interface Valuation {
-  method: 'GRAHAM_OWNER_EARNINGS' | 'TREND_VALUE_PROXY' | 'NONE';
+  method: 'GRAHAM_OWNER_EARNINGS' | 'GRAHAM_EPS' | 'TREND_VALUE_PROXY' | 'NONE';
+  /** Phase 7 — real P/E and ROE for tokenized stocks (null when not applicable) */
+  pe?: number | null;
+  roePct?: number | null;
   intrinsicPriceUsd: number | null;
   marginOfSafetyPct: number | null;
   entryPriceUsd: number | null;
@@ -163,11 +172,42 @@ export function valueCandidate(c: DiscoveryCandidate): Valuation {
     const dil = c.fdvUsd && c.marketCapUsd ? c.fdvUsd / c.marketCapUsd : null;
     fundamentals += dil === null ? 5 : dil <= 1.3 ? 15 : dil <= 2 ? 8 : 0;
     noteSk = `Graham: P/E ${r2(pe)}× (FDV) · rast ${r2(g)} %`;
+  } else if (c.assetClass === 'TOKENIZED_STOCK' && typeof c.epsTtm === 'number' && Number.isFinite(c.epsTtm) && c.priceUsd) {
+    const roe = typeof c.roePct === 'number' && Number.isFinite(c.roePct) ? c.roePct : null;
+    const roeTxt = roe === null ? 'ROE —' : `ROE ${Math.round(roe)} %`;
+    if (c.epsTtm <= 0) {
+      return { method: 'GRAHAM_EPS', pe: null, roePct: roe, intrinsicPriceUsd: null, marginOfSafetyPct: null, entryPriceUsd: null, distanceToEntryPct: null, fundamentalsScore: 0, technicalScore, technicalState: tState, score: 0, noteSk: `Graham/Buffett: P/E — (strata) · ${roeTxt}` };
+    }
+    const pe = c.priceUsd / c.epsTtm;
+    const g = clamp(c.epsGrowth5yPct ?? 0, 0, 10);
+    intrinsic = c.epsTtm * (8.5 + 2 * g);
+    method = 'GRAHAM_EPS';
+    fundamentals = 10;
+    fundamentals += pe <= 15 ? 40 : pe <= 25 ? 30 : pe <= 40 ? 20 : 8;
+    fundamentals += roe === null ? 8 : roe >= 20 ? 30 : roe >= 15 ? 22 : roe >= 8 ? 12 : 4;
+    fundamentals += (c.epsGrowth5yPct ?? -1) >= 0 ? 15 : 5;
+    noteSk = `Graham/Buffett: P/E ${pe.toFixed(1)}× · ${roeTxt}`;
+    const mos = (1 - c.priceUsd / intrinsic) * 100;
+    const entry = intrinsic * (1 - MARGIN_OF_SAFETY);
+    return {
+      method,
+      pe: r2(pe),
+      roePct: roe,
+      intrinsicPriceUsd: sig(intrinsic),
+      marginOfSafetyPct: r2(mos),
+      entryPriceUsd: sig(entry),
+      distanceToEntryPct: r2((c.priceUsd / entry - 1) * 100),
+      fundamentalsScore: clamp(Math.round(fundamentals), 0, 100),
+      technicalScore,
+      technicalState: tState,
+      score: Math.round(clamp(fundamentals, 0, 100) * 0.7 + technicalScore * 0.3),
+      noteSk,
+    };
   } else if (c.assetClass !== 'CRYPTO' && c.trendValueUsd && c.priceUsd) {
     intrinsic = c.trendValueUsd;
     method = 'TREND_VALUE_PROXY';
     fundamentals = c.assetClass === 'TOKENIZED_ETF' ? 75 : c.assetClass === 'TOKENIZED_COMMODITY' ? 70 : 60;
-    noteSk = 'Valuácia: 5R medián ceny';
+    noteSk = c.assetClass === 'TOKENIZED_STOCK' ? 'Fallback: 5R medián ceny' : 'Valuácia: 5R medián ceny';
   }
 
   if (intrinsic === null || !c.priceUsd) {
@@ -277,6 +317,11 @@ export function reconcileWatchlist(prev: readonly WatchItem[], evaluated: readon
   };
   for (const w of prev) {
     if (heldIds.has(w.id)) continue; // moved to portfolio by Auto-Sync
+    // Phase 7: hard DCA network allow-list (Ethereum L1 banned) — visible removal, never silent
+    if (!isDcaNetworkAllowed(w.network)) {
+      removed.push({ id: w.id, symbol: w.symbol, reasonSk: dcaNetworkBanReason(w.network) });
+      continue;
+    }
     const e = byId.get(w.id);
     if (!e || e.v.distanceToEntryPct === null) {
       next.push(w); // no fresh data → keep last known
@@ -297,6 +342,7 @@ export function reconcileWatchlist(prev: readonly WatchItem[], evaluated: readon
   const present = new Set(next.map((w) => w.id));
   for (const e of evaluated) {
     if (present.has(e.c.id) || heldIds.has(e.c.id)) continue;
+    if (!isDcaNetworkAllowed(e.c.network)) continue; // Phase 7: never list a DCA candidate on Ethereum L1
     const liq = liquidityOf(e);
     if (e.sec.status !== 'PASS' || e.v.score < MIN_SCORE || e.v.distanceToEntryPct === null) continue;
     if (liq === null || liq < MIN_LIQUIDITY_USD) continue;
@@ -347,7 +393,7 @@ export function planPromotions(items: readonly WatchItem[], ctx: PromotionContex
   const trims = ctx.trimSources.map((t) => ({ ...t }));
   const out: Promotion[] = [];
   const ticket = Math.max(0, ctx.ticketUsd);
-  for (const w of [...items].filter((i) => i.stage === 'NEAR_ENTRY').sort((a, b) => b.score - a.score)) {
+  for (const w of [...items].filter((i) => i.stage === 'NEAR_ENTRY' && isDcaNetworkAllowed(i.network)).sort((a, b) => b.score - a.score)) {
     const base = { id: w.id, capitalSource: null, trimFrom: null, amountUsd: 0 } as const;
     if (!ctx.macroGateOpen && w.assetClass === 'CRYPTO') {
       out.push({ ...base, status: 'QUIET_MODE', labelSk: 'Tichý režim (pod 200W SMA) — altcoin sa nepovyšuje' });

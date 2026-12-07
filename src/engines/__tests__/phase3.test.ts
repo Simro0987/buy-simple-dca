@@ -79,7 +79,7 @@ describe('tokenized stocks universe', () => {
     for (const t of TRADFI_UNIVERSE) expect(t.mint).toMatch(/^Xs[1-9A-HJ-NP-Za-km-z]{41,42}$/);
     const v = valueCandidate({ id: 'x', symbol: 'NVDAx', name: 'NVIDIA', assetClass: 'TOKENIZED_STOCK', network: 'SOLANA', address: 'Xs', priceUsd: 130, marketCapUsd: null, fdvUsd: null, liquidityUsd: 3e6, volume24hUsd: null, ownerEarningsUsd: null, earningsGrowthPct: null, trendValueUsd: 110, athChangePct: -10, change30dPct: 2, change1yPct: 20, source: 't' });
     expect(v.method).toBe('TREND_VALUE_PROXY');
-    expect(v.noteSk).toMatch(/^Valuácia: 5R medián ceny$/);
+    expect(v.noteSk).toMatch(/^Fallback: 5R medián ceny$/);
     expect(v.noteSk).not.toMatch(/P\/E \d/);
   });
 });

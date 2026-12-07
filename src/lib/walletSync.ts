@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import { decodeHealthFactor, decodeReserveTokens } from '@/lib/phase7/aaveAccount';
 import type { AdvisorSymbol, AdvisorTransaction } from '@/lib/advisorAssets';
 
 export type WalletType =
@@ -24,7 +25,7 @@ export const WALLET_TYPE_META: Record<
     networkBadge: 'ARBITRUM',
   },
   DEFI_SAVER_ARBITRUM: {
-    labelSk: 'DeFi Saver Smart Wallet (Arbitrum Aave V3)',
+    labelSk: 'DeFi Saver Smart Wallet (Arbitrum)',
     shortLabel: 'DeFi Saver Aave V3',
     placeholder: '0x... (DSProxy / Safe adresa)',
     networkBadge: 'ARBITRUM',
@@ -68,6 +69,15 @@ export interface DefiSaverOnChainData {
   healthFactor: number | null;
   liquidationThresholdPct: number;
   syncedAt: string;
+  /** Phase 7 — aArbWstETH balance (aToken resolved via getReserveData) */
+  collateralWstEth?: number;
+  /** Phase 7 — raw getUserAccountData base values (USD, 8 decimals applied) */
+  totalCollateralBaseUsd?: number;
+  totalDebtBaseUsd?: number;
+  /** Phase 7 — unrounded healthFactor / 1e18 */
+  healthFactorExact?: number | null;
+  /** Phase 7 — where Aave was read from: DeFi Saver Smart Wallet (Settings) or the main Arbitrum address */
+  readFrom?: 'SMART_WALLET' | 'MAIN_ARBITRUM';
 }
 
 export interface DiscoveredWalletToken {
@@ -158,9 +168,12 @@ export const SOLANA_TOKEN_2022_PROGRAM_ID = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqC
 
 // ── Verified Arbitrum One & Ethereum Mainnet Contract Addresses ───────────────
 export const ARBITRUM_AAVE_V3_POOL = '0x794a61358D6845594F94dc1DB02A252b5b4814aD';
-export const ARBITRUM_AAVE_A_WBTC = '0x078f358208685046a11C85e8ad32895DED33A249';
-export const ARBITRUM_AAVE_VAR_DEBT_USDC = '0xf611aEb5013fD2c0511c9CD55c7dc5C1140741A6';
-export const ARBITRUM_AAVE_VAR_DEBT_USDC_E = '0xFCCf3cAbbe80101232d343252614b6A3eE81C989';
+// Phase 7: aToken / variable-debt token addresses are resolved live via Pool.getReserveData(asset) — not hardcoded.
+// Underlying asset addresses (token identifiers) used for the lookup:
+export const ARBITRUM_ASSET_WBTC = '0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f';
+export const ARBITRUM_ASSET_WSTETH = '0x5979D7b546E38E414F7E9822514be443A4800529';
+export const ARBITRUM_ASSET_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
+export const ARBITRUM_ASSET_USDC_E = '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8';
 
 export const ARBITRUM_ERC20_CONTRACTS: ReadonlyArray<{
   symbol: AdvisorSymbol | 'USDC' | 'USDT' | 'ARB';
@@ -473,6 +486,7 @@ export function computeWalletLedgerDrift(params: {
   const minUsd = params.minUsdThreshold ?? 5;
   const aggregatedOnChain: Partial<Record<AdvisorSymbol, number>> = {};
   let latestDefiSaver: DefiSaverOnChainData | null = null;
+  const hasSmartWallet = params.wallets.some((w) => w.wallet_type === 'DEFI_SAVER_ARBITRUM');
 
   const NON_TRACKED_KEYS = new Set(['ETH', 'USDC', 'USDT', 'ARB', 'cbBTC']);
 
@@ -489,6 +503,11 @@ export function computeWalletLedgerDrift(params: {
       }
     }
     if (w.wallet_type === 'DEFI_SAVER_ARBITRUM' && snap.defiSaver) {
+      if (!latestDefiSaver || snap.defiSaver.syncedAt >= latestDefiSaver.syncedAt) {
+        latestDefiSaver = snap.defiSaver;
+      }
+    } else if (w.wallet_type === 'ARBITRUM_EOA' && snap.defiSaver && !hasSmartWallet) {
+      // Phase 7: no DeFi Saver Smart Wallet in Settings → Aave V3 read from the main Arbitrum address
       if (!latestDefiSaver || snap.defiSaver.syncedAt >= latestDefiSaver.syncedAt) {
         latestDefiSaver = snap.defiSaver;
       }
@@ -653,6 +672,65 @@ async function evmRpcCall(
     }
   }
   return { result: null, rpcUsed: null };
+}
+
+/**
+ * Phase 7 — live, read-only Aave V3 (Arbitrum) account read, 1:1 with DeFi Saver:
+ * Pool.getUserAccountData(user) + aToken / variable-debt token addresses resolved via Pool.getReserveData(asset),
+ * then balanceOf(user) for aArbWBTC, aArbWstETH and the USDC / USDC.e variable debt. No signing, no tx.
+ */
+export async function readAaveV3ArbitrumAccount(
+  address: string,
+  syncedAt: string,
+  readFrom: 'SMART_WALLET' | 'MAIN_ARBITRUM',
+): Promise<DefiSaverOnChainData | null> {
+  const arg = encodeAddressArg(address);
+  const call = (to: string, data: string) => evmRpcCall(ARBITRUM_PUBLIC_RPCS, 'eth_call', [{ to, data }, 'latest']);
+  const reserve = (asset: string) => call(ARBITRUM_AAVE_V3_POOL, `0x35ea6a75${encodeAddressArg(asset)}`);
+  const [acctRes, rWbtc, rWst, rUsdc, rUsdce] = await Promise.all([
+    call(ARBITRUM_AAVE_V3_POOL, `0xbf92857c${arg}`),
+    reserve(ARBITRUM_ASSET_WBTC),
+    reserve(ARBITRUM_ASSET_WSTETH),
+    reserve(ARBITRUM_ASSET_USDC),
+    reserve(ARBITRUM_ASSET_USDC_E),
+  ]);
+  if (!acctRes.rpcUsed || !acctRes.result) return null;
+  const tWbtc = decodeReserveTokens(rWbtc.result);
+  const tWst = decodeReserveTokens(rWst.result);
+  const tUsdc = decodeReserveTokens(rUsdc.result);
+  const tUsdce = decodeReserveTokens(rUsdce.result);
+  const bal = (token: string | undefined) => (token ? call(token, `0x70a08231${arg}`) : Promise.resolve({ result: null, rpcUsed: null }));
+  const [aWbtcRes, aWstRes, dUsdcRes, dUsdceRes] = await Promise.all([
+    bal(tWbtc?.aToken),
+    bal(tWst?.aToken),
+    bal(tUsdc?.variableDebtToken),
+    bal(tUsdce?.variableDebtToken),
+  ]);
+  const decoded = parseAaveUserAccountDataHex(acctRes.result);
+  const clean = acctRes.result.slice(2);
+  const hfExact = clean.length >= 64 * 6 ? decodeHealthFactor(BigInt('0x' + clean.slice(5 * 64, 6 * 64))) : null;
+  const collateralWbtc = Number(parseErc20Uint256Hex(aWbtcRes.result ?? undefined, 8).toFixed(8));
+  const collateralWstEth = Number(parseErc20Uint256Hex(aWstRes.result ?? undefined, 18).toFixed(8));
+  const debtUsdc = Number(
+    (parseErc20Uint256Hex(dUsdcRes.result ?? undefined, 6) + parseErc20Uint256Hex(dUsdceRes.result ?? undefined, 6)).toFixed(2),
+  );
+  return {
+    walletAddress: address,
+    collateralWbtc,
+    collateralWstEth,
+    collateralUsd: decoded?.totalCollateralUsd ?? 0,
+    debtUsdc: debtUsdc > 0 ? debtUsdc : (decoded?.totalDebtUsd ?? 0),
+    debtUsd: decoded?.totalDebtUsd ?? debtUsdc,
+    currentLtvPct: decoded?.currentLtvPct ?? 0,
+    collateralRatioPct: decoded?.collateralRatioPct ?? null,
+    healthFactor: decoded?.healthFactor ?? null,
+    healthFactorExact: (decoded?.totalDebtUsd ?? 0) > 0.01 ? hfExact : null,
+    liquidationThresholdPct: decoded?.liquidationThresholdPct ?? 0,
+    totalCollateralBaseUsd: decoded?.totalCollateralUsd ?? 0,
+    totalDebtBaseUsd: decoded?.totalDebtUsd ?? 0,
+    readFrom,
+    syncedAt,
+  };
 }
 
 async function solanaRpcCall<T>(
@@ -902,9 +980,21 @@ async function syncSingleWalletDirect(wallet: UserWalletRow): Promise<WalletSync
       }
     }
 
+    // Phase 7: Aave V3 is also read from the main Arbitrum address (used when no DeFi Saver Smart Wallet is set)
+    let defiSaver: DefiSaverOnChainData | null = null;
+    if (!isEth) {
+      defiSaver = await readAaveV3ArbitrumAccount(wallet.address, syncedAt, 'MAIN_ARBITRUM').catch(() => null);
+      if (defiSaver && !(defiSaver.totalCollateralBaseUsd! > 0)) defiSaver = null;
+      if (defiSaver) {
+        if (defiSaver.collateralWbtc > 0) balances.BTC = Number(((balances.BTC ?? 0) + defiSaver.collateralWbtc).toFixed(8));
+        if ((defiSaver.collateralWstEth ?? 0) > 0) balances.wstETH = Number(((balances.wstETH ?? 0) + defiSaver.collateralWstEth!).toFixed(8));
+      }
+    }
+
     return {
       balances,
       discoveredTokens,
+      ...(defiSaver ? { defiSaver } : {}),
       rpcSource: isEth ? 'Ethereum Mainnet RPC' : 'Arbitrum One RPC',
       syncedAt,
       error: null,
@@ -912,15 +1002,8 @@ async function syncSingleWalletDirect(wallet: UserWalletRow): Promise<WalletSync
   }
 
   if (wallet.wallet_type === 'DEFI_SAVER_ARBITRUM') {
-    const arg = encodeAddressArg(wallet.address);
-    const [acctRes, aWbtcRes, debtUsdcRes, debtUsdceRes] = await Promise.all([
-      evmRpcCall(ARBITRUM_PUBLIC_RPCS, 'eth_call', [{ to: ARBITRUM_AAVE_V3_POOL, data: `0xbf92857c${arg}` }, 'latest']),
-      evmRpcCall(ARBITRUM_PUBLIC_RPCS, 'eth_call', [{ to: ARBITRUM_AAVE_A_WBTC, data: `0x70a08231${arg}` }, 'latest']),
-      evmRpcCall(ARBITRUM_PUBLIC_RPCS, 'eth_call', [{ to: ARBITRUM_AAVE_VAR_DEBT_USDC, data: `0x70a08231${arg}` }, 'latest']),
-      evmRpcCall(ARBITRUM_PUBLIC_RPCS, 'eth_call', [{ to: ARBITRUM_AAVE_VAR_DEBT_USDC_E, data: `0x70a08231${arg}` }, 'latest']),
-    ]);
-
-    if (!acctRes.rpcUsed && !aWbtcRes.rpcUsed) {
+    const defiSaver = await readAaveV3ArbitrumAccount(wallet.address, syncedAt, 'SMART_WALLET');
+    if (!defiSaver) {
       return {
         balances: {},
         discoveredTokens: [],
@@ -929,29 +1012,8 @@ async function syncSingleWalletDirect(wallet: UserWalletRow): Promise<WalletSync
         error: 'Arbitrum Aave V3 RPC dočasne nedostupné.',
       };
     }
-
-    const decoded = acctRes.result ? parseAaveUserAccountDataHex(acctRes.result) : null;
-    const collateralWbtc = Number(parseErc20Uint256Hex(aWbtcRes.result ?? undefined, 8).toFixed(8));
-    const debtUsdc = Number(
-      (
-        parseErc20Uint256Hex(debtUsdcRes.result ?? undefined, 6) +
-        parseErc20Uint256Hex(debtUsdceRes.result ?? undefined, 6)
-      ).toFixed(2),
-    );
-
-    if (collateralWbtc > 0) balances.BTC = collateralWbtc;
-    const defiSaver: DefiSaverOnChainData = {
-      walletAddress: wallet.address,
-      collateralWbtc,
-      collateralUsd: decoded?.totalCollateralUsd ?? 0,
-      debtUsdc: debtUsdc > 0 ? debtUsdc : (decoded?.totalDebtUsd ?? 0),
-      debtUsd: decoded?.totalDebtUsd ?? debtUsdc,
-      currentLtvPct: decoded?.currentLtvPct ?? 0,
-      collateralRatioPct: decoded?.collateralRatioPct ?? null,
-      healthFactor: decoded?.healthFactor ?? null,
-      liquidationThresholdPct: decoded?.liquidationThresholdPct ?? 78,
-      syncedAt,
-    };
+    if (defiSaver.collateralWbtc > 0) balances.BTC = defiSaver.collateralWbtc;
+    if ((defiSaver.collateralWstEth ?? 0) > 0) balances.wstETH = defiSaver.collateralWstEth;
     return { balances, discoveredTokens: [], defiSaver, rpcSource: 'Arbitrum Aave V3 Pool', syncedAt, error: null };
   }
 

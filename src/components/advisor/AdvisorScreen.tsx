@@ -32,6 +32,8 @@ import type { ScoringEngineResult } from '@/lib/scoringEngine';
 import type { ExecutionPlanResult } from '@/lib/executionEngine';
 import { formatAmmoPace, syncAmmoPaceText, type VaultEngineResult } from '@/lib/vaultEngine';
 import { mvrvTone, pickMvrv, readRealizedLastKnown, writeRealizedLastKnown } from '@/lib/phase6/mvrv';
+import { useMarketBreadth } from '@/hooks/useMarketBreadth';
+import { altseasonTone } from '@/lib/phase7/altseason';
 import type { PortfolioAndRotationResult } from '@/lib/rotationEngine';
 import type { DefiSaverLeverageResult } from '@/lib/leverageEngine';
 import { computeBtcBuySplit } from '@/lib/leverageEngine';
@@ -178,6 +180,8 @@ export function AdvisorScreen({
   };
 
   const drip = vault.weeklyDrip;
+  // Phase 7: Altcoin Season Index (Top-50 vs BTC, 90D) + BTC dominance — free sources, last known fallback
+  const breadth = useMarketBreadth();
   // Phase 6: MVRV = BTC / on-chain Realized Price (last known realized price as fallback, never the 200W SMA)
   const mvrv = useMemo(
     () => pickMvrv(market?.btc_price_usd, market?.btc_realized_price, market?.mvrv_source, readRealizedLastKnown(), Date.now()),
@@ -626,6 +630,36 @@ export function AdvisorScreen({
               <span>MVRV</span>
               <strong className="font-semibold data-value">
                 {mvrv.value !== null ? `${mvrv.value.toFixed(2)}${mvrv.isLastKnown ? ' (posl. známa)' : ''}` : '—'}
+              </strong>
+            </div>
+
+            <div
+              data-testid="altseason-pill"
+              title="Altcoin Season Index: % z Top-50 altcoinov (bez stablecoinov), ktoré za 90 dní prekonali BTC (CoinGecko + Binance)"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] whitespace-nowrap ${
+                breadth.altseason.value === null
+                  ? 'border-white/[0.08] bg-white/[0.04] text-zinc-400'
+                  : altseasonTone(breadth.altseason.value) === 'BITCOIN_SEASON'
+                    ? 'border-sky-500/30 bg-sky-500/12 text-sky-300'
+                    : altseasonTone(breadth.altseason.value) === 'ALTCOIN_SEASON'
+                      ? 'border-orange-500/40 bg-orange-500/12 text-orange-300'
+                      : 'border-white/[0.08] bg-white/[0.04] text-zinc-300'
+              }`}
+            >
+              <span>Altseason</span>
+              <strong className="font-semibold data-value">
+                {breadth.altseason.value !== null ? `${breadth.altseason.value}${breadth.altseason.isLastKnown ? ' (posl. známa)' : ''}` : '—'}
+              </strong>
+            </div>
+
+            <div
+              data-testid="btcd-pill"
+              title="BTC dominancia (CoinGecko /global)"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-400 whitespace-nowrap"
+            >
+              <span>BTC.D</span>
+              <strong className="text-zinc-100 font-semibold data-value">
+                {breadth.btcDominance.value !== null ? `${breadth.btcDominance.value.toFixed(1)} %${breadth.btcDominance.isLastKnown ? ' (posl. známa)' : ''}` : '—'}
               </strong>
             </div>
 
