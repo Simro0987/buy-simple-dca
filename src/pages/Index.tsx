@@ -37,6 +37,7 @@ import { usePhase1 } from '@/components/phase1/usePhase1';
 import { TodayBox } from '@/components/phase1/TodayBox';
 import { LeverageModule } from '@/components/phase1/LeverageModule';
 import { UnifiedPortfolioExtras } from '@/components/phase1/UnifiedPortfolioExtras';
+import { UnifiedPortfolioPanel } from '@/components/phase5/UnifiedPortfolioPanel';
 
 const IsolatedAgentPage = lazy(() =>
   import('@/pages/AgentPage').then((m) => ({ default: m.AgentPage })),
@@ -313,10 +314,36 @@ export default function Index() {
 
             {activeTab === 'advisor' && <LeverageModule advisor={advisor} p1={p1} />}
 
-            {activeTab === 'portfolio' && <UnifiedPortfolioExtras advisor={advisor} p1={p1} removedRealizedUsd={p2.realizedRemovedUsd} />}
+            {activeTab === 'portfolio' && (
+              <UnifiedPortfolioPanel advisor={advisor} p2={p2} onOpenStakingModal={(sym) => setStakingSymbol(sym)} />
+            )}
+            {activeTab === 'portfolio' && (
+              <VaultScreen
+                variant="reserveBlock"
+                systemState={advisor.systemState}
+                cycle={advisor.cycle}
+                vault={advisor.vault}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onOpenStakingModal={(sym) => setStakingSymbol(sym)}
+                onRecordVaultDripOut={async (usd) => {
+                  await advisor.recordVaultDripOut(usd);
+                  toast.success(`Odliv $${usd.toFixed(0)} (WBTC → sUSDS) zapísaný.`);
+                }}
+                onRecordVaultBridge={async (usd) => {
+                  await advisor.recordVaultBridge(usd);
+                  toast.success(`Dávkový bridge $${usd.toFixed(0)} na Solanu zapísaný.`);
+                }}
+                onRecordVaultDripIn={async (params) => {
+                  await advisor.recordVaultDripIn(params);
+                  toast.success('Prítok z Bear-munície do ARB WBTC zapísaný.');
+                }}
+              />
+            )}
             {activeTab === 'portfolio' && <RemovalPanel p2={p2} />}
+            {activeTab === 'portfolio' && <UnifiedPortfolioExtras advisor={advisor} p1={p1} removedRealizedUsd={p2.realizedRemovedUsd} />}
             {activeTab === 'portfolio' && (
               <PortfolioScreen
+                unified
                 market={advisor.marketCache}
                 cycle={advisor.cycle}
                 portfolio={advisor.portfolio}
@@ -361,27 +388,6 @@ export default function Index() {
               />
             )}
 
-            {activeTab === 'portfolio' && (
-              <VaultScreen
-                systemState={advisor.systemState}
-                cycle={advisor.cycle}
-                vault={advisor.vault}
-                onOpenSettings={() => setSettingsOpen(true)}
-                onOpenStakingModal={(sym) => setStakingSymbol(sym)}
-                onRecordVaultDripOut={async (usd) => {
-                  await advisor.recordVaultDripOut(usd);
-                  toast.success(`Odliv $${usd.toFixed(0)} (WBTC → sUSDS) zapísaný.`);
-                }}
-                onRecordVaultBridge={async (usd) => {
-                  await advisor.recordVaultBridge(usd);
-                  toast.success(`Dávkový bridge $${usd.toFixed(0)} na Solanu zapísaný.`);
-                }}
-                onRecordVaultDripIn={async (params) => {
-                  await advisor.recordVaultDripIn(params);
-                  toast.success('Prítok z Bear-munície do ARB WBTC zapísaný.');
-                }}
-              />
-            )}
 
             {activeTab === 'journal' && (
               <LimitsJournalScreen

@@ -1,22 +1,11 @@
-import { useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronDown, Shield, Snowflake, Truck, Trophy } from 'lucide-react';
-import { computeTakeProfits } from '@/lib/phase1/rotationLock';
-import { atrLimitDiscountPct, fmtNum, fmtPct, fmtUsd } from '@/lib/phase1/format';
+import { Shield, Snowflake, Truck } from 'lucide-react';
+import { fmtPct, fmtUsd } from '@/lib/phase1/format';
 import type { Advisor, usePhase1 } from './usePhase1';
-import { useLiveApy } from './useLiveApy';
-
-function q6(v: number): string {
-  if (!Number.isFinite(v)) return '—';
-  if (v === 0) return '0';
-  return Math.abs(v) >= 1 ? v.toFixed(2) : Math.abs(v) >= 0.01 ? v.toFixed(4) : v.toFixed(6);
-}
 
 /** Unified Portfolio (Portfólio + Trezor) Phase 1 extras. */
-export function UnifiedPortfolioExtras({ advisor, p1, removedRealizedUsd = 0 }: { advisor: Advisor; p1: ReturnType<typeof usePhase1>; removedRealizedUsd?: number }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const { tags } = useLiveApy();
-  const { portfolio, vault, systemState, marketCache } = advisor;
+export function UnifiedPortfolioExtras({ advisor, p1 }: { advisor: Advisor; p1: ReturnType<typeof usePhase1>; removedRealizedUsd?: number }) {
+  const { portfolio, vault, marketCache } = advisor;
   const btcPx = marketCache?.btc_price_usd ?? 0;
   const cust = portfolio.custody;
 
@@ -25,26 +14,6 @@ export function UnifiedPortfolioExtras({ advisor, p1, removedRealizedUsd = 0 }: 
   const totalUsd = portfolio.totalDcaUsd + vault.totalVaultUsd;
   const medUsd = Math.max(0, totalUsd - lowUsd);
   const lowPct = totalUsd > 0 ? (lowUsd / totalUsd) * 100 : 0;
-
-  const rows = [
-    ...portfolio.dcaHoldings.filter((h) => h.quantity > 0),
-    ...vault.holdings
-      .filter((v) => v.quantity > 0)
-      .map((v) => ({ asset: { symbol: v.symbol }, quantity: v.quantity, priceUsd: v.priceUsd, valueUsd: v.valueUsd, avgCostUsd: null as number | null })),
-  ];
-
-  const breakdown = (sym: string, total: number, price: number) => {
-    if (sym === 'BTC') {
-      const debtBtc = btcPx > 0 ? systemState.defi_debt_usdc / btcPx : 0;
-      return { free: cust.coldStorageBtc, staked: 0, coll: cust.arbWbtc, debt: debtBtc };
-    }
-    const lk = sym === 'wstETH' ? 'wstETH' : sym === 'SOL' ? 'JitoSOL' : null;
-    const pos = lk ? advisor.leveragePositions[lk] : undefined;
-    const coll = Math.min(total, pos?.collateralQty ?? 0);
-    const debt = pos && price > 0 ? pos.debtUsd / price : 0;
-    const isLst = sym === 'wstETH' || sym === 'sUSDS';
-    return { free: isLst ? 0 : total - coll, staked: isLst ? total - coll : 0, coll, debt };
-  };
 
   return (
     <div className="space-y-3">
@@ -58,87 +27,7 @@ export function UnifiedPortfolioExtras({ advisor, p1, removedRealizedUsd = 0 }: 
         </span>
       </section>
 
-      <section data-testid="realized-profits" className="obsidian-card px-3.5 py-2.5 space-y-1">
-        <p className="text-[11px] text-zinc-300 flex items-center gap-1.5">
-          <Trophy className="w-3.5 h-3.5 text-amber-300" /> Vybrané zisky (kumulatívne): <strong className="text-white data-value">{fmtUsd(Math.round((advisor.realizedProfits.totalUsd + removedRealizedUsd) * 100) / 100, 2)}</strong>
-        </p>
-        {removedRealizedUsd !== 0 && (
-          <p className="text-[10px] text-zinc-500">vrátane odobratých pozícií: {fmtUsd(removedRealizedUsd, 2)}</p>
-        )}
-        {Object.keys(advisor.realizedProfits.bySymbol).length > 0 && (
-          <p className="text-[10px] text-zinc-500">
-            {Object.entries(advisor.realizedProfits.bySymbol)
-              .map(([s, v]) => `${s} ${fmtUsd(v, 0)}`)
-              .join(' · ')}
-          </p>
-        )}
-      </section>
-
-      <section data-testid="token-breakdowns" className="obsidian-card p-3.5 space-y-2">
-        <h2 className="text-xs font-semibold text-zinc-200">Tokeny · Rozklad stavov</h2>
-        {rows.length === 0 && <p className="text-[11px] text-zinc-500">Zatiaľ žiadne pozície.</p>}
-        {rows.map((r) => {
-          const sym = r.asset.symbol;
-          const b = breakdown(sym, r.quantity, r.priceUsd);
-          const net = b.free + b.staked + b.coll - b.debt;
-          const m = marketCache?.payload?.assets?.[sym as keyof NonNullable<typeof marketCache>['payload']['assets']];
-          const lmt = atrLimitDiscountPct(m?.atr_14d_usd, m?.price_usd);
-          const apy = tags[sym];
-          const tp = computeTakeProfits(r.avgCostUsd, r.priceUsd);
-          const isOpen = open === sym;
-          return (
-            <div key={sym} className="rounded-xl bg-[#111620] border border-white/[0.06] p-2.5 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-white">{sym}</p>
-                <p className="text-xs text-white data-value">{fmtUsd(r.valueUsd)}</p>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {apy && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-500/12 text-teal-300 border border-teal-500/28">
-                    APY {fmtPct(apy.apyPct, 2)} · {apy.labelSk}
-                    {apy.lastKnown ? ' (posledná známa)' : ''}
-                  </span>
-                )}
-                {lmt !== null && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/25">
-                    LMT zľava {fmtPct(lmt, 2)} (0.85× 14D ATR)
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                aria-expanded={isOpen}
-                onClick={() => setOpen(isOpen ? null : sym)}
-                className="w-full flex items-center justify-between text-[11px] text-zinc-400"
-              >
-                <span className="flex items-center gap-1">
-                  <ChevronDown className={`w-3 h-3 transition-transform ${isOpen ? 'rotate-180' : ''}`} /> Rozklad stavov
-                </span>
-                <span className="data-value">Čistá {q6(net)}</span>
-              </button>
-              {isOpen && (
-                <div className="text-[11px] text-zinc-300 space-y-0.5 data-value">
-                  <p>Voľné: {q6(b.free)}</p>
-                  <p>Stakované: {q6(b.staked)}</p>
-                  <p>Kolaterál: {q6(b.coll)}</p>
-                  <p>Dlh: −{q6(b.debt)}</p>
-                  <p className="text-white font-semibold">= Čistá pozícia: {q6(net)} {sym}</p>
-                  {tp && (
-                    <p className="text-zinc-400 pt-1">
-                      {tp.locked
-                        ? `Zisk pod limitom (+15 %) — TP zamknuté do ${fmtUsd(tp.lockPriceUsd)}`
-                        : 'TP odomknuté'}
-                      {' · '}
-                      {tp.tp.map((t) => `${t.label} ${fmtUsd(t.priceUsd)}${t.hit ? ' ✓' : ''}`).join(' · ')}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </section>
-
+      {/* Phase 5: Vybrané zisky + Rozklad stavov moved into UnifiedPortfolioPanel (one list) */}
       <section data-testid="snowball" className="obsidian-card p-3.5 space-y-1.5">
         <h2 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
           <Snowflake className="w-3.5 h-3.5 text-sky-300" /> All-Weather Snehová guľa
