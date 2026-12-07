@@ -37,3 +37,39 @@ export function writeLastKnown(map: Record<string, LastKnown>): void {
     // ignore quota
   }
 }
+
+/**
+ * Phase 4 — single mNAV fallback for every consumer (telemetry pill, MSTRx scoring, rotations, export):
+ * a live mNAV ≤ 0 / null (NASDAQ closed, API gap) is replaced by the last valid one, flagged as last known.
+ */
+export function applyMnavFallback<M extends { mstr_mnav: number | null; mstr_mnav_is_last_known?: boolean }>(
+  market: M | null,
+  last: LastKnown | null,
+  nowMs = Date.now(),
+): { market: M | null; next: LastKnown | null; isLastKnown: boolean } {
+  if (!market) return { market, next: last, isLastKnown: false };
+  const pick = pickLiveOrLastKnown(market.mstr_mnav, last, nowMs);
+  return { market: { ...market, mstr_mnav: pick.value, mstr_mnav_is_last_known: pick.isLastKnown }, next: pick.next, isLastKnown: pick.isLastKnown };
+}
+
+/** "1.12×" or "1.12× (posl. známa)"; "—" when no valid value was ever seen. Never "0.00×". */
+export function formatMnav(value: number | null | undefined, isLastKnown?: boolean): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return '—';
+  return `${value.toFixed(2)}×${isLastKnown ? ' (posl. známa)' : ''}`;
+}
+
+/** Newest persisted last-known mNAV across advisor sessions (for legacy panels outside the advisor hook). */
+export function readMnavLastKnownAny(): LastKnown | null {
+  let best: LastKnown | null = null;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.endsWith('phase1_mnav_last_known')) continue;
+      const v = JSON.parse(localStorage.getItem(k) ?? 'null') as LastKnown | null;
+      if (v && v.value > 0 && (!best || v.ts > best.ts)) best = v;
+    }
+  } catch {
+    // ignore
+  }
+  return best;
+}

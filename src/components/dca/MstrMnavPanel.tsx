@@ -1,5 +1,6 @@
 import { useMstrMnav, useProxyPoolFlow } from '@/lib/mstrFundamentals';
 import type { SieveResult } from '@/lib/dcaBasketEngine';
+import { formatMnav, pickLiveOrLastKnown, readMnavLastKnownAny } from '@/lib/phase1/lastKnown';
 
 const usd = (n: number) => `$${n.toFixed(2).replace('.', ',')}`;
 
@@ -7,14 +8,16 @@ const usd = (n: number) => `$${n.toFixed(2).replace('.', ',')}`;
 export function MstrMnavPanel({ sieve }: { sieve?: SieveResult }) {
   const q = useMstrMnav();
   const flow = useProxyPoolFlow();
+  // Phase 4: same last-known fallback as the advisor telemetry — never 0.00×
+  const mnavPick = pickLiveOrLastKnown(q.data?.mnav ?? null, readMnavLastKnownAny());
   const mult = sieve?.passed === false ? 0 : sieve?.passed === true ? (sieve.multiplier ?? 1) : null;
   const multLabel = mult === null ? 'Vyhodnocujem…' : mult === 1.5 ? '150 % · DEEP BOOST' : mult === 1 ? '100 % · NORMÁL' : mult === 0.5 ? '50 % · REDUCE' : '0 % · ZAMIETNUTÉ';
   return (
     <div className="rounded-lg bg-secondary/30 ring-1 ring-border/70 px-2 py-1.5 space-y-1">
       <div className="flex items-center justify-between text-[10px]">
         <span className="font-bold uppercase tracking-wide text-muted-foreground">mNAV prémia</span>
-        {q.data ? (
-          <span className="font-black tabular-nums text-foreground">{q.data.mnav.toFixed(2).replace('.', ',')}×</span>
+        {mnavPick.value !== null ? (
+          <span className="font-black tabular-nums text-foreground">{formatMnav(mnavPick.value, mnavPick.isLastKnown).replace('.', ',')}</span>
         ) : (
           <span className="font-bold text-amber-300">{q.isLoading ? 'Načítavam...' : 'Dáta nedostupné'}</span>
         )}

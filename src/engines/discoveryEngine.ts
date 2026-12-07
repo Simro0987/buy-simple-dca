@@ -167,7 +167,7 @@ export function valueCandidate(c: DiscoveryCandidate): Valuation {
     intrinsic = c.trendValueUsd;
     method = 'TREND_VALUE_PROXY';
     fundamentals = c.assetClass === 'TOKENIZED_ETF' ? 75 : c.assetClass === 'TOKENIZED_COMMODITY' ? 70 : 60;
-    noteSk = '5-ročný medián ceny (bez P/E — chýba bezplatný EPS zdroj)';
+    noteSk = 'Valuácia: 5R medián ceny';
   }
 
   if (intrinsic === null || !c.priceUsd) {

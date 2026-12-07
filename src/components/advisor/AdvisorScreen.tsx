@@ -30,7 +30,7 @@ import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import type { CapitulationEngineResult } from '@/lib/capitulationEngine';
 import type { ScoringEngineResult } from '@/lib/scoringEngine';
 import type { ExecutionPlanResult } from '@/lib/executionEngine';
-import type { VaultEngineResult } from '@/lib/vaultEngine';
+import { formatAmmoPace, syncAmmoPaceText, type VaultEngineResult } from '@/lib/vaultEngine';
 import type { PortfolioAndRotationResult } from '@/lib/rotationEngine';
 import type { DefiSaverLeverageResult } from '@/lib/leverageEngine';
 import { computeBtcBuySplit } from '@/lib/leverageEngine';
@@ -47,6 +47,7 @@ import { AssetLiveTags } from '@/components/phase1/AssetLiveTags';
 import { RoutesPanel } from '@/components/phase2/RoutesPanel';
 import { ASSET_ROUTE_TOKENS, type NetworkId as RouteNetworkId } from '@/engines/curatorEngine';
 import { atrLimitDiscountPct } from '@/lib/phase1/format';
+import { formatMnav } from '@/lib/phase1/lastKnown';
 import { TokenLogo } from '@/components/TokenLogo';
 
 interface Props {
@@ -417,7 +418,7 @@ export function AdvisorScreen({
         {/* 1-sentence cyclic instruction */}
         <div className="obsidian-tile p-3.5 space-y-1.5">
           <p className="text-xs leading-relaxed text-zinc-200 font-medium">
-            {cycle.zone.instructionSk}
+            {syncAmmoPaceText(cycle.zone.instructionSk, drip)}
           </p>
           <p className="text-[11px] text-zinc-400">
             Páka Aave V3: <span className="text-zinc-200">{leverage.targetReasonSk}</span>
@@ -516,7 +517,7 @@ export function AdvisorScreen({
               </span>
               {capitulation.acceleratorBadgeSk && (
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                  {capitulation.acceleratorBadgeSk}
+                  {drip?.acceleratorBadgeSk ?? capitulation.acceleratorBadgeSk}
                 </span>
               )}
             </div>
@@ -603,9 +604,7 @@ export function AdvisorScreen({
             <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-400">
               <span>MSTR mNAV</span>
               <strong className="text-zinc-100 font-semibold data-value">
-                {market?.mstr_mnav !== null && market?.mstr_mnav !== undefined
-                  ? `${market.mstr_mnav.toFixed(2)}×`
-                  : '—'}
+                {formatMnav(market?.mstr_mnav, market?.mstr_mnav_is_last_known)}
               </strong>
             </div>
 

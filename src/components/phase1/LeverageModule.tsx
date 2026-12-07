@@ -21,9 +21,9 @@ export function LeverageModule({ advisor, p1 }: { advisor: Advisor; p1: ReturnTy
       {keys.map((k) => {
         const b = p1.leverageBoxes[k];
         const tone =
-          b.action === 'ADD_COLLATERAL_OR_REPAY' || b.nearLiquidation
+          b.overTrigger || b.nearLiquidation
             ? 'border-rose-500/40'
-            : b.action === 'UNWIND'
+            : b.action === 'UNWIND' || b.action === 'ADD_COLLATERAL_OR_REPAY'
               ? 'border-amber-500/40'
               : 'border-white/[0.07]';
         return (
@@ -38,7 +38,15 @@ export function LeverageModule({ advisor, p1 }: { advisor: Advisor; p1: ReturnTy
                 ? `manuálny alert pri LTV > ${b.spec.repayTriggerLtvPct} %`
                 : `Auto-Repay ${b.spec.repayTriggerLtvPct} % → ${b.spec.repayToLtvPct} %`}
             </p>
-            <p className="text-xs text-zinc-100 leading-snug break-words">{b.commandSk}</p>
+            <p data-testid={`lev-headline-${k}`} className={`text-xs font-semibold leading-snug break-words ${b.action === 'ADD_COLLATERAL_OR_REPAY' ? (b.overTrigger ? 'text-rose-300' : 'text-amber-300') : b.action === 'BOOST' ? 'text-emerald-300' : 'text-zinc-100'}`}>
+              {b.headlineSk}
+            </p>
+            {b.options.map((o) => (
+              <div key={o.labelSk} className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.03] border border-white/[0.06] px-2 py-1.5">
+                <span className="text-[11px] text-zinc-100 leading-snug break-words min-w-0 data-value">{o.labelSk}</span>
+                <CopyPill valueToCopy={o.copyValue} label={o.copyLabelSk} className="shrink-0" />
+              </div>
+            ))}
             <p className="text-[10px] text-zinc-500">
               LTV {b.ltvPct !== null && Number.isFinite(b.ltvPct) ? fmtPct(b.ltvPct, 1) : '—'} · likvidácia {fmtUsd(b.liqPriceUsd)}
               {k === 'JitoSOL' && p1.kaminoBorrow
@@ -64,7 +72,7 @@ export function LeverageModule({ advisor, p1 }: { advisor: Advisor; p1: ReturnTy
               </div>
             )}
             <div className="flex items-center gap-2">
-              <CopyPill valueToCopy={b.commandSk} label="Kopírovať" />
+              <CopyPill valueToCopy={b.commandSk} label="Kopírovať príkaz" />
               <button
                 type="button"
                 onClick={async () => {
