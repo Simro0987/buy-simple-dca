@@ -89,7 +89,7 @@ const WALLET_TYPE_OPTIONS: { value: WalletType; label: string; placeholder: stri
   },
   {
     value: 'DEFI_SAVER_ARBITRUM',
-    label: 'DeFi Saver Aave V3 (Arbitrum One · 0x...)',
+    label: 'DeFi Saver Smart Wallet (Arbitrum) · voliteľné',
     placeholder: '0x... (DSProxy / Safe adresa na Arbitrum One)',
   },
   {
@@ -724,6 +724,11 @@ export function PortfolioSettingsModal({
                   className="w-full rounded-xl bg-white/[0.04] border border-white/[0.12] px-3 py-2 text-xs data-value text-white placeholder:text-zinc-600 focus:outline-none focus:border-sky-400"
                 />
               </label>
+              {walletType === 'DEFI_SAVER_ARBITRUM' && (
+                <p data-testid="defisaver-optional-hint" className="text-[10px] text-zinc-500 leading-snug break-words">
+                  Voliteľné: ak je vyplnená, Aave V3 (getUserAccountData + aArbWBTC / aArbWstETH) sa číta z tejto Smart Wallet. Ak nie, z hlavnej Arbitrum adresy.
+                </p>
+              )}
 
               {walletError && (
                 <div

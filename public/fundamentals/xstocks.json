@@ -1,0 +1,90 @@
+{
+  "source": "SEC EDGAR XBRL companyfacts (10-K/10-Q)",
+  "generatedAt": "2026-12-07T16:39:05.946Z",
+  "tickers": {
+    "AAPL": {
+      "cik": "0000320193",
+      "epsTtm": 8.98,
+      "epsPeriodEnd": "2026-09-26",
+      "netIncomeTtmUsd": 132175000000,
+      "equityUsd": 112093000000,
+      "equityAsOf": "2026-09-26",
+      "sharesOutstanding": 14532182000,
+      "roePct": 117.92,
+      "bookValuePerShare": 7.7134,
+      "epsGrowth5yPct": 9.87
+    },
+    "MSFT": {
+      "cik": "0000789019",
+      "epsTtm": 19.15,
+      "epsPeriodEnd": "2026-09-30",
+      "netIncomeTtmUsd": 142631000000,
+      "equityUsd": 470509000000,
+      "equityAsOf": "2026-09-30",
+      "sharesOutstanding": 7426194552,
+      "roePct": 30.31,
+      "bookValuePerShare": 63.358,
+      "epsGrowth5yPct": 17.4
+    },
+    "TSLA": {
+      "cik": "0001318605",
+      "epsTtm": 0.91,
+      "epsPeriodEnd": "2026-09-30",
+      "netIncomeTtmUsd": 3218000000,
+      "equityUsd": 89289000000,
+      "equityAsOf": "2026-09-30",
+      "sharesOutstanding": 3952757946,
+      "roePct": 3.6,
+      "bookValuePerShare": 22.589,
+      "epsGrowth5yPct": 38.75
+    },
+    "GOOGL": {
+      "cik": "0001652044",
+      "epsTtm": 19.15,
+      "epsPeriodEnd": "2026-09-30",
+      "netIncomeTtmUsd": 235694000000,
+      "equityUsd": 677549000000,
+      "equityAsOf": "2026-09-30",
+      "sharesOutstanding": null,
+      "roePct": 34.79,
+      "bookValuePerShare": null,
+      "epsGrowth5yPct": 29.83
+    },
+    "AMZN": {
+      "cik": "0001018724",
+      "epsTtm": 12.37,
+      "epsPeriodEnd": "2026-09-30",
+      "netIncomeTtmUsd": 134779000000,
+      "equityUsd": 613601000000,
+      "equityAsOf": "2026-09-30",
+      "sharesOutstanding": 10813138306,
+      "roePct": 21.97,
+      "bookValuePerShare": 56.7459,
+      "epsGrowth5yPct": 27.96
+    },
+    "NVDA": {
+      "cik": "0001045810",
+      "epsTtm": 7.91,
+      "epsPeriodEnd": "2026-07-26",
+      "netIncomeTtmUsd": 192880000000,
+      "equityUsd": 228984000000,
+      "equityAsOf": "2026-07-26",
+      "sharesOutstanding": 24100000000,
+      "roePct": 84.23,
+      "bookValuePerShare": 9.5014,
+      "epsGrowth5yPct": 23.15
+    },
+    "META": {
+      "cik": "0001326801",
+      "epsTtm": 29.31,
+      "epsPeriodEnd": "2026-09-30",
+      "netIncomeTtmUsd": 75249000000,
+      "equityUsd": 272386000000,
+      "equityAsOf": "2026-09-30",
+      "sharesOutstanding": null,
+      "roePct": 27.63,
+      "bookValuePerShare": null,
+      "epsGrowth5yPct": 18.41
+    }
+  }
+}

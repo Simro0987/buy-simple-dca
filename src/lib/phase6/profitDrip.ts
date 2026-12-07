@@ -2,21 +2,21 @@
 import { interpolate } from '@/lib/phase1/curves';
 import type { AssetCategory } from '@/lib/advisorAssets';
 
-export const PROFIT_DRIP_START_S = 65;
-export const PROFIT_DRIP_FULL_S = 90;
+export const PROFIT_DRIP_START_S = 62;
+export const PROFIT_DRIP_FULL_S = 85;
 export const PROFIT_DRIP_MAX_PCT = 15;
 export const ALT_DRIP_MIN_PNL_PCT = 10;
 export const ALT_DRIP_MIN_SURPLUS_USD = 25;
-export const ALT_EXIT_START_S = 75;
-export const ALT_EXIT_ZERO_S = 95;
+export const ALT_EXIT_START_S = 70;
+export const ALT_EXIT_ZERO_S = 88;
 
-/** Weekly profit drip % — continuous: 0 % at S_BTC 65 → 15 %/week at S_BTC ≥ 90 (rounded to 0.1 %). */
+/** Weekly profit drip % — continuous: 0 % at S_BTC 62 → 15 %/week at S_BTC ≥ 85 (Phase 7) (rounded to 0.1 %). */
 export function profitDripPct(sBtc: number): number {
   const v = interpolate([[PROFIT_DRIP_START_S, 0], [PROFIT_DRIP_FULL_S, PROFIT_DRIP_MAX_PCT]], Number.isFinite(sBtc) ? sBtc : 0);
   return Math.round(v * 10) / 10;
 }
 
-/** Extra cap factor for Satellite / High-Beta above S_BTC 75: 1 → 0 smoothly at 95 (caps still damped 2.5 pp/24h). */
+/** Extra cap factor for Satellite / High-Beta above S_BTC 70: 1 → 0 smoothly at 88 (Phase 7) (caps still damped 2.5 pp/24h). */
 export function altExitCapFactor(sBtc: number): number {
   return interpolate([[ALT_EXIT_START_S, 1], [ALT_EXIT_ZERO_S, 0]], Number.isFinite(sBtc) ? sBtc : 0);
 }

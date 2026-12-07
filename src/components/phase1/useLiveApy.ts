@@ -1,9 +1,20 @@
 import { useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { buildShifterMarkets, type LlamaLendBorrowLite, type LlamaPoolLite, type ShifterMarket } from '@/lib/phase7/loanShifter';
 import { pickApyTags, pickKaminoUsdcBorrowApy, type ApyTag, type KaminoBorrowApy, type LlamaBorrowRow, type LlamaYieldRow } from '@/lib/phase1/apy';
 
 const LS_KEY = 'phase1_apy_last_known';
 const LS_KAMINO = 'phase1_kamino_borrow_last_known';
+const LS_SHIFTER = 'phase7_loan_shifter_last_known';
+
+function readShifter(): { at: number; markets: ShifterMarket[] } | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(LS_SHIFTER) ?? 'null') as { at: number; markets: ShifterMarket[] } | null;
+    return v && Array.isArray(v.markets) && v.markets.length > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
 
 function readKamino(): KaminoBorrowApy | null {
   try {
@@ -44,6 +55,7 @@ function readLast(): Record<string, ApyTag> {
 export function useLiveApy(): {
   tags: Record<string, ApyTag & { lastKnown?: boolean }>;
   kaminoBorrow: (KaminoBorrowApy & { lastKnown?: boolean }) | null;
+  shifter: { markets: ShifterMarket[]; lastKnown: boolean; at: number };
   loading: boolean;
 } {
   const q = useQuery({
@@ -58,14 +70,24 @@ export function useLiveApy(): {
         if (!res.ok) throw new Error('DefiLlama nedostupné');
         const j = (await res.json()) as { data?: LlamaYieldRow[] };
         const pools = j.data ?? [];
-        const kamino = pickKaminoUsdcBorrowApy(pools, await fetchBorrowRows(ctrl.signal));
-        return { tags: pickApyTags(pools), kamino };
+        const borrowRows = await fetchBorrowRows(ctrl.signal);
+        const kamino = pickKaminoUsdcBorrowApy(pools, borrowRows);
+        // Phase 7 Loan Shifter: same /pools payload joined with the free /lendBorrow rows (no extra 10 MB fetch)
+        const shifterMarkets = buildShifterMarkets(pools as LlamaPoolLite[], borrowRows as LlamaLendBorrowLite[]);
+        return { tags: pickApyTags(pools), kamino, shifterMarkets };
       } finally {
         clearTimeout(t);
       }
     },
   });
   useEffect(() => {
+    if (q.data?.shifterMarkets && q.data.shifterMarkets.length > 0) {
+      try {
+        localStorage.setItem(LS_SHIFTER, JSON.stringify({ at: Date.now(), markets: q.data.shifterMarkets }));
+      } catch {
+        // ignore
+      }
+    }
     if (q.data?.kamino) {
       try {
         localStorage.setItem(LS_KAMINO, JSON.stringify(q.data.kamino));
@@ -93,5 +115,10 @@ export function useLiveApy(): {
     const last = readKamino();
     return last ? { ...last, lastKnown: true } : null;
   }, [q.data]);
-  return { tags, kaminoBorrow, loading: q.isLoading };
+  const shifter = useMemo(() => {
+    if (q.data?.shifterMarkets && q.data.shifterMarkets.length > 0) return { markets: q.data.shifterMarkets, lastKnown: false, at: q.dataUpdatedAt };
+    const last = readShifter();
+    return last ? { markets: last.markets, lastKnown: true, at: last.at } : { markets: [] as ShifterMarket[], lastKnown: false, at: 0 };
+  }, [q.data, q.dataUpdatedAt]);
+  return { tags, kaminoBorrow, shifter, loading: q.isLoading };
 }

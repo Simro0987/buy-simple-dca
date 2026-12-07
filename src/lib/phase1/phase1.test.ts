@@ -55,11 +55,14 @@ describe('KROK 0 macro gate', () => {
 });
 
 describe('MSTRx mNAV zones', () => {
-  it('only exception under 200W SMA: mNAV < 1.0 and no falling knife, cap 5–10 %', () => {
-    const d = evaluateMstrx({ mnavLive: 0.9, mnavLastKnown: null, change7dPct: -5, gateOpen: false });
+  it('only exception under 200W SMA: mNAV ≤ 0.85 and 7D > -15 %, max 15 % of the BTC part', () => {
+    // Phase 7: 0.9× is a discount but above the 0.85× bear threshold → paused under 200W SMA
+    expect(evaluateMstrx({ mnavLive: 0.9, mnavLastKnown: null, change7dPct: -5, gateOpen: false }).allowedDca).toBe(false);
+    const d = evaluateMstrx({ mnavLive: 0.8, mnavLastKnown: null, change7dPct: -5, gateOpen: false });
     expect(d.allowedDca).toBe(true);
-    expect(d.capPct).toBe(7.5);
-    expect(evaluateMstrx({ mnavLive: 0.9, mnavLastKnown: null, change7dPct: -16, gateOpen: false }).allowedDca).toBe(false);
+    expect(d.bearBtcCarveRatio).toBeCloseTo(0.075, 9);
+    expect(evaluateMstrx({ mnavLive: 0.7, mnavLastKnown: null, change7dPct: -14.9, gateOpen: false }).bearBtcCarveRatio).toBe(0.15);
+    expect(evaluateMstrx({ mnavLive: 0.8, mnavLastKnown: null, change7dPct: -16, gateOpen: false }).allowedDca).toBe(false);
     expect(evaluateMstrx({ mnavLive: 1.2, mnavLastKnown: null, change7dPct: 0, gateOpen: false }).allowedDca).toBe(false);
     expect(mstrxBearCapPct(0.5)).toBe(10);
     expect(mstrxBearCapPct(1.0)).toBe(5);

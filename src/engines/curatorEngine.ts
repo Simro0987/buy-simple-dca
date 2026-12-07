@@ -2,7 +2,7 @@
 // Live quotes are fetched in `curatorQuotes.ts`; this module ranks them, applies the GAS GUARD
 // and the network-consolidation rule. Advisory only — nothing is signed or executed.
 
-export type NetworkId = 'ARBITRUM' | 'BASE' | 'BNB' | 'SOLANA' | 'HYPERLIQUID' | 'ROBINHOOD' | 'ETHEREUM';
+export type NetworkId = 'ARBITRUM' | 'BASE' | 'BNB' | 'SOLANA' | 'HYPERLIQUID' | 'ROBINHOOD' | 'ETHEREUM' | 'OPTIMISM' | 'POLYGON' | 'AVALANCHE';
 
 export interface NetworkDef {
   id: NetworkId;
@@ -42,6 +42,30 @@ registerNetwork({ id: 'HYPERLIQUID', labelSk: 'Hyperliquid (HyperCore)', chainId
 // Robinhood Chain L2: registered so the architecture is ready; no verified route is listed until a whitelisted venue supports it.
 registerNetwork({ id: 'ROBINHOOD', labelSk: 'Robinhood Chain L2', chainId: null, nativeGasSymbol: 'ETH', llamaChain: null, goplusChainId: null, rpcUrl: null, cowSlug: null, openOceanSlug: null, kyberSlug: null, lifiChainId: null, cheap: true });
 registerNetwork({ id: 'ETHEREUM', labelSk: 'Ethereum L1', chainId: 1, nativeGasSymbol: 'ETH', llamaChain: 'ethereum', goplusChainId: '1', rpcUrl: 'https://ethereum-rpc.publicnode.com', cowSlug: 'mainnet', openOceanSlug: 'eth', kyberSlug: 'ethereum', lifiChainId: 1, cheap: false });
+// Phase 7 — remaining low-cost DCA networks (identifiers + public routing slugs only)
+registerNetwork({ id: 'OPTIMISM', labelSk: 'Optimism (OP)', chainId: 10, nativeGasSymbol: 'ETH', llamaChain: 'optimism', goplusChainId: '10', rpcUrl: 'https://mainnet.optimism.io', cowSlug: null, openOceanSlug: 'optimism', kyberSlug: 'optimism', lifiChainId: 10, cheap: true });
+registerNetwork({ id: 'POLYGON', labelSk: 'Polygon', chainId: 137, nativeGasSymbol: 'POL', llamaChain: 'polygon', goplusChainId: '137', rpcUrl: 'https://polygon-rpc.com', cowSlug: null, openOceanSlug: 'polygon', kyberSlug: 'polygon', lifiChainId: 137, cheap: true });
+registerNetwork({ id: 'AVALANCHE', labelSk: 'Avalanche (AVAX)', chainId: 43114, nativeGasSymbol: 'AVAX', llamaChain: 'avax', goplusChainId: '43114', rpcUrl: 'https://api.avax.network/ext/bc/C/rpc', cowSlug: null, openOceanSlug: 'avax', kyberSlug: 'avalanche', lifiChainId: 43114, cheap: true });
+
+/**
+ * Phase 7 — hard allow-list of DCA networks (Discovery, Watchlist, promotions / weekly DCA orders).
+ * Ethereum L1 is banned for DCA; it is allowed ONLY for batch transfers (see `l1BatchTransferAllowed`).
+ */
+export const ALLOWED_DCA_NETWORKS: readonly NetworkId[] = ['ARBITRUM', 'SOLANA', 'BASE', 'OPTIMISM', 'POLYGON', 'AVALANCHE', 'BNB', 'ROBINHOOD'];
+const ALLOWED_DCA_SET = new Set<string>(ALLOWED_DCA_NETWORKS);
+export function isDcaNetworkAllowed(network: string | null | undefined): boolean {
+  return !!network && ALLOWED_DCA_SET.has(network);
+}
+export const DCA_NETWORK_BAN_REASON_SK = 'Ethereum L1 je pre DCA zakázané (len dávkové presuny)';
+export function dcaNetworkBanReason(network: string): string {
+  return network === 'ETHEREUM' ? DCA_NETWORK_BAN_REASON_SK : `Sieť ${getNetwork(network as NetworkId)?.labelSk ?? network} nie je povolená pre DCA`;
+}
+/** Ethereum L1 batch transfers only: wstETH from $1,000, PAXG / XAUT from $3,000 (recommended $3,000–5,000+). */
+export const L1_BATCH_MIN_USD: Readonly<Record<string, number>> = { wstETH: 1000, PAXG: 3000, XAUT: 3000 };
+export function l1BatchTransferAllowed(symbol: string, amountUsd: number): boolean {
+  const min = L1_BATCH_MIN_USD[symbol];
+  return min !== undefined && Number.isFinite(amountUsd) && amountUsd >= min;
+}
 
 export type VenueId = 'cow' | 'matcha' | '1inch' | 'openocean' | 'jumper' | 'jupiter' | 'hyperliquid' | 'kyberswap';
 
@@ -147,8 +171,11 @@ export interface Availability {
  * token is not available on a used network, or its liquidity there is ≥ 3× better.
  */
 export function chooseNetwork(avail: readonly Availability[], used: ReadonlySet<NetworkId>): { network: NetworkId | null; isNew: boolean; reasonSk: string } {
-  const known = avail.filter((a) => getNetwork(a.network));
-  if (known.length === 0) return { network: null, isNew: false, reasonSk: 'Token nie je na podporovanej sieti' };
+  const supported = avail.filter((a) => getNetwork(a.network));
+  if (supported.length === 0) return { network: null, isNew: false, reasonSk: 'Token nie je na podporovanej sieti' };
+  // Phase 7: hard DCA allow-list — Ethereum L1 (and any non-listed chain) is never chosen for DCA
+  const known = supported.filter((a) => isDcaNetworkAllowed(a.network));
+  if (known.length === 0) return { network: null, isNew: false, reasonSk: dcaNetworkBanReason(supported[0].network) };
   const liq = (a: Availability) => a.liquidityUsd ?? 0;
   const onUsed = known.filter((a) => used.has(a.network)).sort((a, b) => liq(b) - liq(a))[0];
   const best = [...known].sort((a, b) => {
@@ -176,6 +203,9 @@ export const USDC: Partial<Record<NetworkId, RouteToken>> = {
   BNB: { address: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', decimals: 18 },
   ETHEREUM: { address: '0xA0b86991c6218b36c1d19D4a2E9Eb0cE3606eB48', decimals: 6 },
   SOLANA: { address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6 },
+  OPTIMISM: { address: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', decimals: 6 },
+  POLYGON: { address: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', decimals: 6 },
+  AVALANCHE: { address: '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', decimals: 6 },
 };
 
 /** Execution tokens for the existing advisor assets (where they are bought). */

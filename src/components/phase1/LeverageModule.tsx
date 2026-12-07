@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { FX_BADGE_SK } from '@/lib/phase7/loanShifter';
 import { toast } from 'sonner';
 import { Landmark } from 'lucide-react';
 import { CopyPill } from '@/components/advisor/TerminalPrimitives';
@@ -12,12 +14,14 @@ export function LeverageModule({ advisor, p1 }: { advisor: Advisor; p1: ReturnTy
   const [coll, setColl] = useState('');
   const [debt, setDebt] = useState('');
   const keys: LeverageAssetKey[] = ['WBTC', 'wstETH', 'JitoSOL'];
+  const multiAave = p1.aaveAccount?.view.multi === true;
 
   return (
     <section data-testid="leverage-module" className="obsidian-card p-3.5 space-y-2.5">
       <h2 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
         <Landmark className="w-3.5 h-3.5 text-purple-300" /> DeFi páka · 67 % Cold Storage / max 33 % DeFi
       </h2>
+      <AaveAccountCard p1={p1} />
       {keys.map((k) => {
         const b = p1.leverageBoxes[k];
         const tone =
@@ -46,7 +50,9 @@ export function LeverageModule({ advisor, p1 }: { advisor: Advisor; p1: ReturnTy
                   ['Páka', Number.isFinite(b.telemetry.leverage) ? `${b.telemetry.leverage.toFixed(2)}×` : '—'],
                   ['Kolaterál', fmtUsd(b.telemetry.collateralUsd, 0)],
                   ['Dlh', `${fmtUsd(b.telemetry.debtUsd, 0)} USDC`],
-                  ['Likvidácia', fmtUsd(b.telemetry.liqPriceUsd, 0), `${b.telemetry.toLiquidationPct.toFixed(1)} %`],
+                  multiAave && k !== 'JitoSOL'
+                    ? ['Likvidácia', 'N/A', 'multi-kolaterál']
+                    : ['Likvidácia', fmtUsd(b.telemetry.liqPriceUsd, 0), `${b.telemetry.toLiquidationPct.toFixed(1)} %`],
                 ].map(([l, v, sub]) => (
                   <div key={l} className="rounded-md bg-white/[0.03] border border-white/[0.05] px-1.5 py-1 min-w-0">
                     <p className="text-zinc-500 leading-tight">{l}</p>
@@ -151,7 +157,106 @@ export function LeverageModule({ advisor, p1 }: { advisor: Advisor; p1: ReturnTy
           </div>
         );
       })}
+      <LoanShifterBlock p1={p1} />
       <p className="text-[10px] text-zinc-500">Iba odporúčania — nič sa neodosiela, kľúče sa nikde nezadávajú.</p>
     </section>
+  );
+}
+
+const fmtQty = (q: number) => (q >= 1 ? q.toFixed(4) : q.toPrecision(4)).replace(/(\.\d*?[1-9])0+$/, '$1');
+
+/** Phase 7 — live Aave V3 (Arbitrum) shared account, 1:1 with DeFi Saver (read-only on-chain). */
+function AaveAccountCard({ p1 }: { p1: ReturnType<typeof usePhase1> }) {
+  const acc = p1.aaveAccount;
+  if (!acc) return null;
+  const m = acc.metrics;
+  const cells: Array<[string, string]> = [
+    ['LTV', m.ltvPct === null ? '—' : `${m.ltvPct.toFixed(2)} %`],
+    ['Ratio', m.ratioPct === null ? '—' : `${m.ratioPct.toFixed(1)} %`],
+    ['Páka', m.leverage === null ? '—' : `${m.leverage.toFixed(2)}×`],
+    ['HF', m.healthFactor === null ? '∞' : m.healthFactor.toFixed(2)],
+    ['Do likvid.', m.distanceToLiquidationPct === null ? '—' : `${m.distanceToLiquidationPct.toFixed(1)} %`],
+    ['LT', `${acc.liquidationThresholdPct.toFixed(2)} %`],
+  ];
+  return (
+    <div data-testid="aave-account" className="rounded-xl bg-[#111620] border border-purple-500/25 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-white">Aave V3 účet · Arbitrum</p>
+        <p className="text-[10px] text-zinc-500 shrink-0">{acc.readFrom === 'SMART_WALLET' ? 'DeFi Saver Smart Wallet' : 'hlavná Arbitrum adresa'}</p>
+      </div>
+      <div className="grid grid-cols-3 gap-1 text-[10px] data-value">
+        {cells.map(([l, v]) => (
+          <div key={l} className="rounded-md bg-white/[0.03] border border-white/[0.05] px-1.5 py-1 min-w-0">
+            <p className="text-zinc-500 leading-tight">{l}</p>
+            <p className="text-zinc-100 font-medium leading-tight whitespace-nowrap">{v}</p>
+          </div>
+        ))}
+      </div>
+      <p data-testid="aave-liq" className="text-[11px] text-zinc-200 data-value break-words">
+        {acc.view.liqLabelSk}
+        {acc.view.accountDropPct !== null ? ` · pokles účtu do likvidácie ${acc.view.accountDropPct.toFixed(1)} %` : ''}
+      </p>
+      {acc.view.legs.length > 0 && (
+        <div data-testid="aave-supply" className="space-y-0.5">
+          {acc.view.legs.map((l) => (
+            <p key={l.symbol} className="text-[10px] text-zinc-400 data-value break-words">
+              Supply {l.symbol}: {fmtQty(l.qty)} ks · {l.usd === null ? '—' : fmtUsd(l.usd, 0)}
+            </p>
+          ))}
+        </div>
+      )}
+      <p className="text-[10px] text-zinc-500 data-value break-words">
+        Kolaterál {fmtUsd(acc.collateralUsd, 0)} · Dlh {fmtUsd(acc.debtUsd, 0)} · getUserAccountData on-chain
+      </p>
+    </div>
+  );
+}
+
+/** Phase 7 — quiet "Loan Shifter" (DefiLlama free /lendBorrow + /pools), collapsible. */
+function LoanShifterBlock({ p1 }: { p1: ReturnType<typeof usePhase1> }) {
+  const [open, setOpen] = useState(false);
+  const s = p1.loanShift;
+  const tone = s.status === 'SHIFT' || s.status === 'OPEN' ? 'text-emerald-300' : 'text-zinc-300';
+  const row = (c: NonNullable<typeof s.best>) => (
+    <div key={c.market.id} className="rounded-lg bg-white/[0.03] border border-white/[0.06] px-2 py-1.5 space-y-0.5">
+      <p className="text-[11px] text-zinc-100 data-value break-words">
+        {c.market.protocol} · {c.market.chain} · {c.market.collateral}/{c.market.debt}
+        {c.fxRisk && <span className="ml-1 inline-block text-[9px] px-1 py-0.5 rounded border border-amber-500/40 text-amber-200 bg-amber-500/10">{FX_BADGE_SK}</span>}
+      </p>
+      <p className="text-[10px] text-zinc-400 data-value break-words">
+        Borrow {c.market.borrowApyPct.toFixed(2)} %{c.fxRisk ? ` (+3.5 % FX = ${c.effectiveApyPct.toFixed(2)} %)` : ''} · max LTV {c.market.maxLtvPct.toFixed(0)} % · TVL {fmtUsd(c.market.tvlUsd, 0)} · util. {c.market.utilizationPct === null ? '—' : `${c.market.utilizationPct.toFixed(0)} %`}
+      </p>
+      {c.savingsUsdYr > 0 && (
+        <p className="text-[10px] text-zinc-500 data-value break-words">
+          Úspora ~{fmtUsd(c.savingsUsdYr, 0)}/rok · náklady presunu ~{fmtUsd(c.costUsd, 0)}{c.paybackDays !== null ? ` · návratnosť ${Math.ceil(c.paybackDays)} d` : ''}
+        </p>
+      )}
+    </div>
+  );
+  return (
+    <div data-testid="loan-shifter" className="rounded-xl bg-[#111620] border border-white/[0.07]">
+      <button type="button" onClick={() => setOpen(!open)} className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left">
+        <span className="text-xs font-semibold text-white">Optimalizátor protokolu (Loan Shifter)</span>
+        <ChevronDown className={`w-3.5 h-3.5 text-zinc-400 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      <p data-testid="loan-shifter-headline" className={`px-3 pb-2 -mt-1 text-[11px] leading-snug break-words ${tone}`}>{s.headlineSk}</p>
+      {open && (
+        <div className="px-3 pb-3 space-y-1.5">
+          {s.current && (
+            <p className="text-[10px] text-zinc-400 data-value break-words">
+              Aktuálne: Aave V3 · Arbitrum · {s.current.collateral}/USDC · borrow {s.current.borrowApyPct.toFixed(2)} % · max LTV {s.current.maxLtvPct.toFixed(0)} % · util. {s.current.utilizationPct === null ? '—' : `${s.current.utilizationPct.toFixed(0)} %`}
+            </p>
+          )}
+          {s.best && row(s.best)}
+          {s.alternatives.map(row)}
+          <ul className="space-y-0.5">
+            {s.assumptionsSk.map((a) => (
+              <li key={a} className="text-[9px] text-zinc-500 leading-snug break-words">• {a}</li>
+            ))}
+            {s.lastKnown && <li className="text-[9px] text-amber-300/80">• DefiLlama nedostupné — posledné známe dáta.</li>}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }

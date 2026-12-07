@@ -97,6 +97,8 @@ export interface LayerContext {
   arbWbtc: number;
   defiDebtUsdc: number;
   leveragePositions: Partial<Record<'wstETH' | 'JitoSOL', { collateralQty: number; debtUsd: number }>>;
+  /** Phase 7 — live aArbWstETH supply (Aave V3 on-chain); counted even when the ledger lags behind */
+  aaveSupplyWstEth?: number;
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -156,7 +158,9 @@ export function buildUnifiedPositions(input: {
   ctx: LayerContext;
 }): UnifiedPosition[] {
   const out: UnifiedPosition[] = [];
-  for (const h of input.dcaHoldings) {
+  for (const h0 of input.dcaHoldings) {
+    const supplied = h0.asset.symbol === 'wstETH' ? pos0(input.ctx.aaveSupplyWstEth ?? 0) : 0;
+    const h = supplied > h0.quantity ? { ...h0, quantity: supplied, valueUsd: supplied * h0.priceUsd } : h0;
     if (!(h.quantity > 0 || h.valueUsd > 0.01)) continue;
     const sym = h.asset.symbol;
     out.push({

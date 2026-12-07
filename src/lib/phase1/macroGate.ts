@@ -54,10 +54,21 @@ export interface MstrxDecision {
   capPct: number | null;
   rotateProfitsToBtc: boolean;
   fallingKnife: boolean;
+  /** Phase 7 — under the closed 200W gate: share of the BTC part of the weekly DCA carved into MSTRx (0–0.15) */
+  bearBtcCarveRatio: number;
   reasonSk: string;
 }
 
 export const FALLING_KNIFE_7D_PCT = -15;
+/** Phase 7 — MSTRx exception under 200W SMA: only at mNAV ≤ 0.85×, max 15 % of the BTC part of the weekly DCA. */
+export const MSTRX_BEAR_MAX_MNAV = 0.85;
+export const MSTRX_BEAR_MAX_BTC_SHARE = 0.15;
+/** Smooth (no step): 0 % of the BTC part at mNAV 0.85× → 15 % at ≤ 0.75×. */
+export function mstrxBearBtcCarveRatio(mnav: number | null): number {
+  if (mnav === null || !Number.isFinite(mnav) || mnav <= 0 || mnav > MSTRX_BEAR_MAX_MNAV) return 0;
+  const t = Math.max(0, Math.min(1, (MSTRX_BEAR_MAX_MNAV - mnav) / 0.1));
+  return Math.round(MSTRX_BEAR_MAX_BTC_SHARE * t * 10000) / 10000;
+}
 
 /** Bear-market cap for the MSTRx exception: 10 % at deep discount (≤ 0.8×) → 5 % at 1.0×, linear. */
 export function mstrxBearCapPct(mnav: number): number {
@@ -87,7 +98,7 @@ export function evaluateMstrx(params: {
   const fallingKnife = typeof ch === 'number' && Number.isFinite(ch) && ch <= FALLING_KNIFE_7D_PCT;
   const zone = mnavZone(mnav);
   const m = mnav !== null ? `${mnav.toFixed(2)}×` : '—';
-  const base = { zone, mnav, mnavIsLastKnown, fallingKnife };
+  const base = { zone, mnav, mnavIsLastKnown, fallingKnife, bearBtcCarveRatio: 0 };
 
   if (zone === 'UNKNOWN') {
     return { ...base, allowedDca: false, capPct: 0, rotateProfitsToBtc: false, reasonSk: 'mNAV nedostupné — MSTRx 0 %.' };
@@ -96,14 +107,20 @@ export function evaluateMstrx(params: {
     if (fallingKnife) {
       return { ...base, allowedDca: false, capPct: 0, rotateProfitsToBtc: false, reasonSk: `mNAV ${m} < 1.0×, ale Falling-Knife Guard (7D ≤ -15 %) — pauza.` };
     }
+    if (params.gateOpen) {
+      return { ...base, allowedDca: true, capPct: null, rotateProfitsToBtc: false, reasonSk: `mNAV ${m} < 1.0× — zľava, bežné DCA.` };
+    }
+    if (mnav! > MSTRX_BEAR_MAX_MNAV) {
+      return { ...base, allowedDca: false, capPct: 0, rotateProfitsToBtc: false, reasonSk: `mNAV ${m} > 0.85× — pod 200W SMA pauza (výnimka iba pri mNAV ≤ 0.85×).` };
+    }
+    const ratio = mstrxBearBtcCarveRatio(mnav);
     return {
       ...base,
       allowedDca: true,
-      capPct: params.gateOpen ? null : mstrxBearCapPct(mnav!),
+      capPct: null,
+      bearBtcCarveRatio: ratio,
       rotateProfitsToBtc: false,
-      reasonSk: params.gateOpen
-        ? `mNAV ${m} < 1.0× — zľava, bežné DCA.`
-        : `mNAV ${m} < 1.0× — jediná výnimka pod 200W SMA (strop ${mstrxBearCapPct(mnav!).toFixed(1)} %).`,
+      reasonSk: `mNAV ${m} ≤ 0.85× — výnimka pod 200W SMA: ${(ratio * 100).toFixed(1)} % z BTC časti (max 15 %).`,
     };
   }
   if (zone === 'NORMAL') {

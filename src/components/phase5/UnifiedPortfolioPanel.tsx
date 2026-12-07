@@ -42,7 +42,13 @@ export function UnifiedPortfolioPanel({
   const [filter, setFilter] = useState<UnifiedFilter>('ALL');
   const [open, setOpen] = useState<string | null>(null);
   const { tags } = useLiveApy();
-  const { portfolio, vault, systemState, marketCache, transactions, discoveredWalletTokens, leveragePositions } = advisor;
+  const { portfolio, vault, systemState, marketCache, transactions, discoveredWalletTokens, leveragePositions: lpRaw, walletDrift } = advisor;
+  // Phase 7: on-chain aArbWstETH supply (Aave V3) counts as wstETH collateral in the unified view
+  const aaveSupplyWstEth = walletDrift.latestDefiSaver?.collateralWstEth ?? 0;
+  const leveragePositions = useMemo(() => {
+    const w = lpRaw.wstETH ?? { collateralQty: 0, debtUsd: 0 };
+    return aaveSupplyWstEth > w.collateralQty ? { ...lpRaw, wstETH: { ...w, collateralQty: aaveSupplyWstEth } } : lpRaw;
+  }, [lpRaw, aaveSupplyWstEth]);
   const btcPx = marketCache?.btc_price_usd ?? 0;
 
   const positions = useMemo(
@@ -58,9 +64,10 @@ export function UnifiedPortfolioPanel({
           arbWbtc: portfolio.custody.arbWbtc,
           defiDebtUsdc: systemState.defi_debt_usdc,
           leveragePositions,
+          aaveSupplyWstEth,
         },
       }),
-    [portfolio, vault.holdings, p2.positions, discoveredWalletTokens, btcPx, systemState.defi_debt_usdc, leveragePositions],
+    [portfolio, vault.holdings, p2.positions, discoveredWalletTokens, btcPx, systemState.defi_debt_usdc, leveragePositions, aaveSupplyWstEth],
   );
 
   const invested = useMemo(() => {

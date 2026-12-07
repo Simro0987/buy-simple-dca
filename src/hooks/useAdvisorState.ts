@@ -559,7 +559,7 @@ export function useAdvisorState() {
     const targets: Record<string, number> = {};
     for (const a of ALL_DCA_ASSETS) {
       const c = dynamicCapPct(a.portfolioCapPct, cycle.sBtc);
-      // Phase 6: above S_BTC 75 Satellite / High-Beta caps glide smoothly toward 0 % (damped below)
+      // Phase 7: above S_BTC 70 Satellite / High-Beta caps glide smoothly toward 0 % (damped below)
       if (c !== null) targets[a.symbol] = isAltCategory(a.category) ? Math.round(c * altExitCapFactor(cycle.sBtc) * 100) / 100 : c;
     }
     return dampMap(dampedCapsRef.current, targets, Date.now());

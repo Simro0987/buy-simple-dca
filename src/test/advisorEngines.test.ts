@@ -228,8 +228,9 @@ describe('Phase 2 — Cycle Engine & Dynamic Scoring Engine', () => {
     const discountPlan = buildWeeklyExecutionPlan(350, 0, bearDiscountMarket, discountCycle, discountScoring);
     const btcLine = discountPlan.orders.find((o) => o.asset.symbol === 'BTC');
     const mstrxLine = discountPlan.orders.find((o) => o.asset.symbol === 'MSTRx');
-    expect(btcLine?.totalUsd).toBeGreaterThan(300);
-    expect(mstrxLine?.totalUsd).toBeGreaterThanOrEqual(20);
+    // Phase 7: mNAV 0.74× ≤ 0.75× → full 15 % of the BTC part (350 × 0.15 = 52.5)
+    expect(btcLine?.totalUsd).toBeCloseTo(297.5, 1);
+    expect(mstrxLine?.totalUsd).toBeCloseTo(52.5, 1);
     expect(mstrxLine?.limitUsd).toBe(0);
     expect(mstrxLine?.marketSplitPct).toBe(100);
     expect(discountPlan.krok0ReflowUsd).toBeGreaterThan(250);
