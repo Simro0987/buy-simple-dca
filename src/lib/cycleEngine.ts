@@ -359,6 +359,8 @@ export function getWarChestMode(
 // BTC ACCUMULATION & CYCLE ADVISOR — DETERMINISTIC CYCLE ENGINE (PROMPT 2)
 // ============================================================================
 
+import { composeSBtc } from '@/lib/phase1/sBtc';
+import { evaluateMacroGate } from '@/lib/phase1/macroGate';
 import type {
   CycleMarketPhase,
   HysteresisFlags,
@@ -709,11 +711,13 @@ export function evaluateBtcCycle(
       ? clamp(50 * (1 - progress), 0, 50)
       : clamp(20 + 80 * progress, 20, 100);
 
-  const sBtc = Number(clamp(0.55 * pValuation + 0.35 * pMomentum + 0.1 * pTime, 0, 100).toFixed(1));
+  // Phase 1: Fear & Greed is only a supplementary sentiment input (max 10 % weight)
+  const sBtc = composeSBtc({ pValuation, pMomentum, pTime, fearGreed: market?.fear_greed_index ?? null });
 
   const prevFlags = state.hysteresis_flags ?? {};
   const above50dEma = applyMaHysteresis(btcPrice, ema50d, prevFlags.above_50d_ema);
-  const above200wSma = applyMaHysteresis(btcPrice, sma200w, prevFlags.above_200w_sma);
+  // Phase 1 KROK 0: below 200W SMA closes the gate; re-entry needs +2 % above the SMA
+  const above200wSma = evaluateMacroGate(btcPrice, sma200w, prevFlags.above_200w_sma).open;
   const btcFloorActive = applyBtcFloorHysteresis(coreBtcSharePct, prevFlags.btc_floor_active);
   const zone = resolveZoneWithHysteresis(sBtc, prevFlags.last_s_btc_zone_id);
 

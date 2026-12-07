@@ -305,7 +305,11 @@ export type AdvisorTxType =
   | 'COLD_STORAGE_MOVE'
   | 'AAVE_BOOST'
   | 'AAVE_REPAY'
-  | 'STAKING_YIELD';
+  | 'STAKING_YIELD'
+  // Phase 1 journal-only events (no quantity effect on holdings)
+  | 'LIMIT_UNFILLED'
+  | 'BATCH_TRANSFER'
+  | 'DEFI_LEVERAGE';
 
 export type LimitOrderStatus = 'OPEN' | 'FILLED' | 'EXPIRED' | 'CANCELLED';
 
@@ -373,6 +377,8 @@ export interface AssetMarketMetrics {
   alt_btc_percentile_2y: number | null;
   alt_btc_20w_sma: number | null;
   alt_btc_90d_low: number | null;
+  /** Phase 1: drawdown (positive %) of the last close vs the highest close in the fetched history (≈ ATH) */
+  drawdown_from_ath_pct?: number | null;
   source: string;
   sanity_ok: boolean;
   sanity_reason: string | null;

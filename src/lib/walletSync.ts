@@ -1098,8 +1098,8 @@ export async function syncWalletsReadOnly(wallets: UserWalletRow[]): Promise<Use
     const mergedSnapshot: WalletSyncSnapshot =
       isEmptyTransientFailure && prev
         ? {
-            ...prev,
-            rpcSource: fresh.rpcSource ?? prev.rpcSource,
+            ...(prev as WalletSyncSnapshot),
+            rpcSource: fresh.rpcSource ?? (prev as WalletSyncSnapshot).rpcSource,
             error: fresh.error,
             syncedAt: fresh.syncedAt,
           }

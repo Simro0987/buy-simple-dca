@@ -57,6 +57,7 @@ interface Props {
   onOpenImportModal: () => void;
   onFillLimitOrder: (orderId: string, actualPriceUsd?: number) => Promise<void>;
   onExpireLimitOrder: (orderId: string) => Promise<void>;
+  onUnfilledLimitOrder: (orderId: string, destination: 'NEXT_WEEK' | 'RESERVE') => Promise<void>;
   onEditTransaction: (tx: AdvisorTransaction) => void;
   onDeleteTransaction: (txId: string) => Promise<void>;
 }
@@ -105,6 +106,18 @@ const TX_TYPE_META: Record<AdvisorTransaction['tx_type'], { label: string; pillC
     label: 'Staking výnos',
     pillClass: 'bg-teal-500/12 text-teal-300 border-teal-500/28',
   },
+  LIMIT_UNFILLED: {
+    label: 'Expirovaný limit (Nenaplnil)',
+    pillClass: 'bg-amber-500/12 text-amber-300 border-amber-500/28',
+  },
+  BATCH_TRANSFER: {
+    label: 'Dávkový presun',
+    pillClass: 'bg-sky-400/12 text-sky-300 border-sky-400/28',
+  },
+  DEFI_LEVERAGE: {
+    label: 'DeFi páka',
+    pillClass: 'bg-purple-500/12 text-purple-300 border-purple-400/28',
+  },
 };
 
 export function LimitsJournalScreen({
@@ -124,6 +137,7 @@ export function LimitsJournalScreen({
   onOpenImportModal,
   onFillLimitOrder,
   onExpireLimitOrder,
+  onUnfilledLimitOrder,
   onEditTransaction,
   onDeleteTransaction,
 }: Props) {
@@ -131,6 +145,7 @@ export function LimitsJournalScreen({
   const [filter, setFilter] = useState<TxFilter>('ALL');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [fillPrices, setFillPrices] = useState<Record<string, string>>({});
+  const [unfilledPickId, setUnfilledPickId] = useState<string | null>(null);
 
   const openLimits = useMemo(
     () => limitOrders.filter((l) => l.status === 'OPEN'),
@@ -141,7 +156,7 @@ export function LimitsJournalScreen({
     return transactions.filter((tx) => {
       if (filter === 'ALL') return true;
       if (filter === 'DCA') return tx.tx_type === 'BUY_DCA';
-      if (filter === 'LIMIT') return tx.tx_type === 'BUY_LIMIT';
+      if (filter === 'LIMIT') return tx.tx_type === 'BUY_LIMIT' || tx.tx_type === 'LIMIT_UNFILLED';
       if (filter === 'ROTATION') return tx.tx_type === 'ROTATE_TO_BTC';
       if (filter === 'VAULT') {
         return (
@@ -150,9 +165,10 @@ export function LimitsJournalScreen({
           tx.tx_type === 'VAULT_BRIDGE'
         );
       }
-      if (filter === 'LEVERAGE') return tx.tx_type === 'AAVE_BOOST' || tx.tx_type === 'AAVE_REPAY';
+      if (filter === 'LEVERAGE')
+        return tx.tx_type === 'AAVE_BOOST' || tx.tx_type === 'AAVE_REPAY' || tx.tx_type === 'DEFI_LEVERAGE';
       if (filter === 'YIELD') return tx.tx_type === 'STAKING_YIELD';
-      if (filter === 'COLD') return tx.tx_type === 'COLD_STORAGE_MOVE';
+      if (filter === 'COLD') return tx.tx_type === 'COLD_STORAGE_MOVE' || tx.tx_type === 'BATCH_TRANSFER';
       return true;
     });
   }, [transactions, filter]);
@@ -326,7 +342,7 @@ export function LimitsJournalScreen({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-3 gap-2">
                       <button
                         type="button"
                         disabled={busyId === order.id}
@@ -343,21 +359,65 @@ export function LimitsJournalScreen({
                             ),
                           );
                         }}
-                        className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#05080A] text-xs font-semibold disabled:opacity-50 transition"
+                        className="inline-flex items-center justify-center gap-1 py-2 px-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#05080A] text-xs font-semibold disabled:opacity-50 transition"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">Naplnený</span>
+                        <CheckCircle2 className="hidden sm:block w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Zapísať</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === order.id}
+                        onClick={() => setUnfilledPickId(unfilledPickId === order.id ? null : order.id)}
+                        className="inline-flex items-center justify-center gap-1 py-2 px-2 rounded-xl bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-semibold disabled:opacity-50 transition"
+                      >
+                        <Clock className="hidden sm:block w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Nenaplnil</span>
                       </button>
                       <button
                         type="button"
                         disabled={busyId === order.id}
                         onClick={() => runBusy(order.id, () => onExpireLimitOrder(order.id))}
-                        className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-semibold disabled:opacity-50 transition"
+                        className="inline-flex items-center justify-center gap-1 py-2 px-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.1] text-zinc-300 text-xs font-semibold disabled:opacity-50 transition"
                       >
-                        <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">Nenaplnil</span>
+                        <RotateCcw className="hidden sm:block w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Zrušiť</span>
                       </button>
                     </div>
+                    {unfilledPickId === order.id && (
+                      <div data-testid="unfilled-picker" className="rounded-xl bg-[#0B0F17] border border-amber-500/25 p-2.5 space-y-2">
+                        <p className="text-[11px] text-amber-200">
+                          Kam presunúť nevyplnených {formatUsd(order.order_usd, 2)}?
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={busyId === order.id}
+                            onClick={() =>
+                              void runBusy(order.id, async () => {
+                                await onUnfilledLimitOrder(order.id, 'NEXT_WEEK');
+                                setUnfilledPickId(null);
+                              })
+                            }
+                            className="py-2 px-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs font-medium"
+                          >
+                            Ďalší týždeň
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === order.id}
+                            onClick={() =>
+                              void runBusy(order.id, async () => {
+                                await onUnfilledLimitOrder(order.id, 'RESERVE');
+                                setUnfilledPickId(null);
+                              })
+                            }
+                            className="py-2 px-2 rounded-lg bg-white/[0.05] border border-white/[0.12] text-zinc-200 text-xs font-medium"
+                          >
+                            Do rezervy
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

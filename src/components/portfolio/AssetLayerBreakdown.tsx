@@ -49,26 +49,27 @@ export function AssetLayerBreakdown({ a }: { a: PortfolioAsset }) {
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-2">
+      {/* Phase 1: each element on its own row — "viazané" never overlaps "Upraviť" at 390 px */}
+      <div className="space-y-1">
         <Button
           variant="ghost"
           size="sm"
           type="button"
           onClick={() => setOpen(o => !o)}
-          className="h-7 flex-1 justify-between gap-2 px-0 font-mono text-[10px] text-muted-foreground min-w-0 hover:bg-transparent hover:text-foreground"
+          className="h-7 w-full justify-between gap-2 px-0 font-mono text-[10px] text-muted-foreground min-w-0 hover:bg-transparent hover:text-foreground"
           aria-expanded={open}
         >
-          <span className="flex items-center gap-1">
+          <span className="flex items-center gap-1 shrink-0">
             <ChevronDown className={`w-3 h-3 transition-transform duration-300 ${open ? 'rotate-180' : ''}`} />
             Rozklad stavov
-            {hasLocked && (
-              <span className="ml-1 text-white/30">
-                🔒 {qtyFmt(a.stakedQty + a.collateralQty)} {a.assetSymbol} viazané
-              </span>
-            )}
           </span>
-          <span className="text-white/35 tabular-nums">Total {qtyFmt(a.tokenQuantity)} {a.assetSymbol}</span>
+          <span className="text-white/35 tabular-nums truncate">Total {qtyFmt(a.tokenQuantity)} {a.assetSymbol}</span>
         </Button>
+        {hasLocked && (
+          <p className="font-mono text-[10px] text-white/30">
+            🔒 {qtyFmt(a.stakedQty + a.collateralQty)} {a.assetSymbol} viazané
+          </p>
+        )}
         <Button
           variant="outline"
           size="sm"

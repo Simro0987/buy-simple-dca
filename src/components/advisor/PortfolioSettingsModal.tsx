@@ -1,3 +1,4 @@
+import { JsonBackupSection } from '@/components/phase1/JsonBackupSection';
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -352,6 +353,9 @@ export function PortfolioSettingsModal({
             <span className="truncate">Portfólio &amp; Cron</span>
           </button>
         </div>
+
+        {/* Phase 1: 1-click JSON backup (always visible) */}
+        <JsonBackupSection />
 
         {/* ================================================================ */}
         {/* TAB 1: BEZPEČNOSŤ & API KĽÚČE (DUAL AI PROVIDERS + TELEGRAM)      */}

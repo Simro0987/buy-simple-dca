@@ -7,7 +7,7 @@ describe('telegramAlertEngine — 6 Triggers & Deduplication (Phase 4.7)', () =>
       protocolAlerts: [
         {
           checked_at: '2026-12-02T06:00:00Z',
-          protocol_key: 'aave-v3',
+          protocol_key: 'aave-v3-arbitrum',
           protocol_label: 'Aave V3',
           tvl_usd: 7000000000,
           tvl_change_24h_pct: -28.5,
@@ -29,7 +29,7 @@ describe('telegramAlertEngine — 6 Triggers & Deduplication (Phase 4.7)', () =>
 
     const keys = alerts.map((a) => a.alertKey);
     expect(keys).toEqual([
-      'CRITICAL:aave-v3',
+      'CRITICAL:aave-v3-arbitrum',
       'HIGH_AAVE_APY',
       'EXPIRED_LIMITS',
       'ZONE_CHANGE:DEEP_VALUE',

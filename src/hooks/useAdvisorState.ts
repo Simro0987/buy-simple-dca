@@ -36,6 +36,7 @@ import {
   type PortfolioDriftItem,
   type UserWalletRow,
   type WalletType,
+  type WalletSyncSnapshot,
 } from '@/lib/walletSync';
 import {
   DEFAULT_VAULT_SECRETS_STATUS,
@@ -61,6 +62,16 @@ import { evaluateVaultEngine } from '@/lib/vaultEngine';
 import { evaluateDefiSaverLeverage } from '@/lib/leverageEngine';
 import { summarizeSentinelAlerts } from '@/lib/sentinelEngine';
 import { checkDailyBriefingQuota } from '@/lib/briefingSanitizer';
+import { dampMap, dynamicCapPct, type DampedValue } from '@/lib/phase1/curves';
+import { pickLiveOrLastKnown, type LastKnown } from '@/lib/phase1/lastKnown';
+import { carryForWeek, computeRealizedProfits, isoWeekKey, type CarryOver } from '@/lib/phase1/realized';
+import type { LeverageAssetKey } from '@/lib/phase1/leverage';
+import type { BatchRouteKey } from '@/lib/phase1/batchTransfers';
+
+export interface Phase1LeveragePosition {
+  collateralQty: number;
+  debtUsd: number;
+}
 
 const STORAGE_PREFIX = 'btc_cycle_advisor_v1';
 
@@ -84,6 +95,10 @@ function writeLocal(key: string, value: unknown): void {
   } catch {
     // ignore quota errors
   }
+}
+
+function snapDefi(w: UserWalletRow) {
+  return (w.last_sync_snapshot as WalletSyncSnapshot | undefined)?.defiSaver ?? undefined;
 }
 
 function makeUuid(): string {
@@ -416,11 +431,11 @@ export function useAdvisorState() {
                 const defiSaverWallet = synced.find(
                   (w) =>
                     w.wallet_type === 'DEFI_SAVER_ARBITRUM' &&
-                    w.last_sync_snapshot?.defiSaver &&
-                    (w.last_sync_snapshot.defiSaver.collateralWbtc > 0 ||
-                      w.last_sync_snapshot.defiSaver.debtUsdc > 0),
+                    snapDefi(w) &&
+                    (snapDefi(w)!.collateralWbtc > 0 ||
+                      snapDefi(w)!.debtUsdc > 0),
                 );
-                const liveDefi = defiSaverWallet?.last_sync_snapshot?.defiSaver;
+                const liveDefi = (defiSaverWallet ? snapDefi(defiSaverWallet) : undefined);
                 if (liveDefi) {
                   const nextState: SystemState = {
                     ...loadedState,
@@ -476,13 +491,14 @@ export function useAdvisorState() {
             if (!mountedRef.current) return;
             setUserWallets(synced);
             writeLocal(storageKey(uid, 'user_wallets'), synced);
-            const liveDefi = synced.find(
+            const liveDefiW = synced.find(
               (w) =>
                 w.wallet_type === 'DEFI_SAVER_ARBITRUM' &&
-                w.last_sync_snapshot?.defiSaver &&
-                (w.last_sync_snapshot.defiSaver.collateralWbtc > 0 ||
-                  w.last_sync_snapshot.defiSaver.debtUsdc > 0),
-            )?.last_sync_snapshot?.defiSaver;
+                snapDefi(w) &&
+                (snapDefi(w)!.collateralWbtc > 0 ||
+                  snapDefi(w)!.debtUsdc > 0),
+            );
+            const liveDefi = liveDefiW ? snapDefi(liveDefiW) : undefined;
             if (liveDefi) {
               await persistSystemState({
                 ...systemStateRef.current,
@@ -511,9 +527,65 @@ export function useAdvisorState() {
     [systemState, marketCache, preliminaryPortfolio.coreBtcSharePct],
   );
 
+  // Phase 1: quick ALL / BTC ONLY switch for the weekly plan (persisted)
+  const [btcOnly, setBtcOnlyState] = useState<boolean>(() => readLocal<boolean>(storageKey(uid, 'phase1_btc_only'), false));
+  const setBtcOnly = useCallback(
+    (v: boolean) => {
+      setBtcOnlyState(v);
+      writeLocal(storageKey(uid, 'phase1_btc_only'), v);
+    },
+    [uid],
+  );
+
+  // Phase 1: smooth dynamic caps over S_BTC, anti-whipsaw damped to max 2.5 pp / 24 h (persisted)
+  const dampedCapsRef = useRef<Record<string, DampedValue>>(
+    readLocal<Record<string, DampedValue>>(storageKey(uid, 'phase1_damped_caps'), {}),
+  );
+  const dampedCaps = useMemo(() => {
+    const targets: Record<string, number> = {};
+    for (const a of ALL_DCA_ASSETS) {
+      const c = dynamicCapPct(a.portfolioCapPct, cycle.sBtc);
+      if (c !== null) targets[a.symbol] = c;
+    }
+    return dampMap(dampedCapsRef.current, targets, Date.now());
+  }, [cycle.sBtc]);
+  useEffect(() => {
+    dampedCapsRef.current = dampedCaps;
+    writeLocal(storageKey(uid, 'phase1_damped_caps'), dampedCaps);
+  }, [dampedCaps, uid]);
+  const capsPct = useMemo(() => {
+    const out: Record<string, number | null> = {};
+    for (const [k, v] of Object.entries(dampedCaps)) out[k] = v.value;
+    return out;
+  }, [dampedCaps]);
+
+  // Phase 1: MSTR mNAV — outside NASDAQ hours / API gaps keep the last known value (never 0.00×)
+  const mnavLastKnownRef = useRef<LastKnown | null>(
+    readLocal<LastKnown | null>(storageKey(uid, 'phase1_mnav_last_known'), null),
+  );
+  const mnav = useMemo(
+    () => pickLiveOrLastKnown(marketCache?.mstr_mnav ?? null, mnavLastKnownRef.current),
+    [marketCache?.mstr_mnav],
+  );
+  useEffect(() => {
+    if (mnav.next && !mnav.isLastKnown) {
+      mnavLastKnownRef.current = mnav.next;
+      writeLocal(storageKey(uid, 'phase1_mnav_last_known'), mnav.next);
+    }
+  }, [mnav, uid]);
+
   const portfolio = useMemo(
-    () => derivePortfolioAndRotations(systemState, transactions, marketCache, cycle, new Date(), activeDcaSymbols),
-    [systemState, transactions, marketCache, cycle, activeDcaSymbols],
+    () =>
+      derivePortfolioAndRotations(
+        systemState,
+        transactions,
+        marketCache && mnav.value !== null ? { ...marketCache, mstr_mnav: mnav.value } : marketCache,
+        cycle,
+        new Date(),
+        activeDcaSymbols,
+        capsPct,
+      ),
+    [systemState, transactions, marketCache, cycle, activeDcaSymbols, capsPct, mnav.value],
   );
 
   const capitulation = useMemo(
@@ -552,14 +624,24 @@ export function useAdvisorState() {
         cycle,
         portfolio.dcaSharesPct,
         portfolio.hasAnyDcaHoldings,
-        activeDcaSymbols,
+        btcOnly ? (['BTC'] as AdvisorSymbol[]) : activeDcaSymbols,
+        { capsPct, mnavLastKnown: mnav.value },
       ),
-    [marketCache, cycle, portfolio.dcaSharesPct, portfolio.hasAnyDcaHoldings, activeDcaSymbols],
+    [marketCache, cycle, portfolio.dcaSharesPct, portfolio.hasAnyDcaHoldings, activeDcaSymbols, capsPct, mnav.value, btcOnly],
   );
 
+  // Phase 1: "Nenaplnil" → expired limit USD can be carried into next week's DCA budget
+  const [carryOver, setCarryOver] = useState<CarryOver | null>(() =>
+    readLocal<CarryOver | null>(storageKey(uid, 'phase1_carry_over'), null),
+  );
+  const carryUsd = carryForWeek(carryOver, new Date());
   const execution = useMemo(
-    () => buildWeeklyExecutionPlan(weeklyBudgetUsd, systemState.cash_reserve_usd, marketCache, cycle, scoring),
-    [weeklyBudgetUsd, systemState.cash_reserve_usd, marketCache, cycle, scoring],
+    () => buildWeeklyExecutionPlan(weeklyBudgetUsd + carryUsd, systemState.cash_reserve_usd, marketCache, cycle, scoring),
+    [weeklyBudgetUsd, carryUsd, systemState.cash_reserve_usd, marketCache, cycle, scoring],
+  );
+  const realizedProfits = useMemo(() => computeRealizedProfits(transactions), [transactions]);
+  const [leveragePositions, setLeveragePositions] = useState<Partial<Record<LeverageAssetKey, Phase1LeveragePosition>>>(
+    () => readLocal(storageKey(uid, 'phase1_leverage_positions'), {}),
   );
 
   const vault = useMemo(
@@ -1337,6 +1419,124 @@ export function useAdvisorState() {
     [limitOrders, uid, isSupabaseAuthed, systemState.cash_reserve_usd, updateSystemState],
   );
 
+  // ── Phase 1 journal actions (log-only; nothing is sent on-chain) ─────────
+  const appendJournalEvent = useCallback(
+    async (e: { tx_type: AdvisorTransaction['tx_type']; asset_symbol: AdvisorSymbol; total_usd: number; note: string }) => {
+      const btcPrice = marketCache?.btc_price_usd ?? 0;
+      const tx: AdvisorTransaction = {
+        id: makeUuid(),
+        created_at: new Date().toISOString(),
+        tx_type: e.tx_type,
+        asset_symbol: e.asset_symbol,
+        quantity: 0,
+        price_usd: 0,
+        total_usd: Number(Math.max(0, e.total_usd).toFixed(2)),
+        btc_price_at_tx: Number(btcPrice.toFixed(2)),
+        price_in_btc: 0,
+        benchmark_btc_qty: 0,
+        note: e.note,
+      };
+      await appendTransactions([tx]);
+    },
+    [marketCache?.btc_price_usd, appendTransactions],
+  );
+
+  const markLimitUnfilled = useCallback(
+    async (orderId: string, destination: 'NEXT_WEEK' | 'RESERVE') => {
+      const order = limitOrders.find((o) => o.id === orderId);
+      if (!order || order.status !== 'OPEN') return;
+      const updatedOrders = limitOrders.map((o) => (o.id === orderId ? { ...o, status: 'EXPIRED' as const } : o));
+      setLimitOrders(updatedOrders);
+      writeLocal(storageKey(uid, 'limit_orders'), updatedOrders);
+      if (isSupabaseAuthed) {
+        try {
+          await db.from('limit_orders').update({ status: 'EXPIRED' }).eq('id', orderId).eq('user_id', uid);
+        } catch {
+          // non-fatal
+        }
+      }
+      if (destination === 'RESERVE') {
+        await updateSystemState({
+          cash_reserve_usd: Number((systemState.cash_reserve_usd + order.order_usd).toFixed(2)),
+        });
+      } else {
+        const now = new Date();
+        const nextWeek = isoWeekKey(new Date(now.getTime() + 7 * 86400000));
+        const prev = carryOver && carryOver.targetWeek === nextWeek ? carryOver.usd : 0;
+        const next: CarryOver = { usd: Number((prev + order.order_usd).toFixed(2)), targetWeek: nextWeek };
+        setCarryOver(next);
+        writeLocal(storageKey(uid, 'phase1_carry_over'), next);
+      }
+      await appendJournalEvent({
+        tx_type: 'LIMIT_UNFILLED',
+        asset_symbol: order.asset_symbol,
+        total_usd: order.order_usd,
+        note: `Nenaplnil 7D limit ${order.asset_symbol} @ $${order.target_price_usd} → ${destination === 'RESERVE' ? 'cash rezerva' : 'ďalší týždeň'}`,
+      });
+    },
+    [limitOrders, uid, isSupabaseAuthed, systemState.cash_reserve_usd, updateSystemState, carryOver, appendJournalEvent],
+  );
+
+  const updateLeveragePosition = useCallback(
+    (key: LeverageAssetKey, pos: Phase1LeveragePosition) => {
+      setLeveragePositions((prev) => {
+        const next = { ...prev, [key]: { collateralQty: Math.max(0, pos.collateralQty), debtUsd: Math.max(0, pos.debtUsd) } };
+        writeLocal(storageKey(uid, 'phase1_leverage_positions'), next);
+        return next;
+      });
+    },
+    [uid],
+  );
+
+  const recordLeverageCommand = useCallback(
+    async (key: LeverageAssetKey, commandSk: string, usd: number) => {
+      const sym: AdvisorSymbol = key === 'WBTC' ? 'BTC' : key === 'wstETH' ? 'wstETH' : 'SOL';
+      await appendJournalEvent({ tx_type: 'DEFI_LEVERAGE', asset_symbol: sym, total_usd: usd, note: commandSk });
+    },
+    [appendJournalEvent],
+  );
+
+  const recordUnwindStep = useCallback(
+    async (key: LeverageAssetKey, repayUsd: number, stepNo: number) => {
+      if (repayUsd <= 0) return;
+      const sym: AdvisorSymbol = key === 'WBTC' ? 'BTC' : key === 'wstETH' ? 'wstETH' : 'SOL';
+      await appendJournalEvent({
+        tx_type: key === 'WBTC' ? 'AAVE_REPAY' : 'DEFI_LEVERAGE',
+        asset_symbol: sym,
+        total_usd: repayUsd,
+        note: `Unwind krok ${stepNo}/3 (${key}): splatenie dlhu $${repayUsd.toFixed(2)} USDC`,
+      });
+      if (key === 'WBTC') {
+        await updateSystemState({
+          defi_debt_usdc: Number(Math.max(0, systemState.defi_debt_usdc - repayUsd).toFixed(2)),
+        });
+      } else {
+        const cur = leveragePositions[key];
+        if (cur) updateLeveragePosition(key, { ...cur, debtUsd: Math.max(0, cur.debtUsd - repayUsd) });
+      }
+    },
+    [appendJournalEvent, updateSystemState, systemState.defi_debt_usdc, leveragePositions, updateLeveragePosition],
+  );
+
+  const recordBatchTransfer = useCallback(
+    async (routeKey: BatchRouteKey, usd: number, labelSk: string) => {
+      const symMap: Record<BatchRouteKey, AdvisorSymbol> = {
+        WBTC_TO_BTC: 'BTC',
+        WSTETH_TO_ETH: 'wstETH',
+        JITOSOL_TO_SOL: 'SOL',
+        GLDX_TO_PAXG: 'GLDx',
+        SUSDS_TO_SOLANA: 'sUSDS',
+      };
+      await appendJournalEvent({
+        tx_type: 'BATCH_TRANSFER',
+        asset_symbol: symMap[routeKey],
+        total_usd: usd,
+        note: `Dávkový presun potvrdený: ${labelSk} ($${usd.toFixed(2)})`,
+      });
+    },
+    [appendJournalEvent],
+  );
+
   const recordRotation = useCallback(
     async (params: {
       fromSymbol: AdvisorSymbol;
@@ -1641,13 +1841,14 @@ export function useAdvisorState() {
         if (!mountedRef.current) return;
         setUserWallets(synced);
         writeLocal(storageKey(uid, 'user_wallets'), synced);
-        const liveDefi = synced.find(
+        const liveDefiW = synced.find(
           (w) =>
             w.wallet_type === 'DEFI_SAVER_ARBITRUM' &&
-            w.last_sync_snapshot?.defiSaver &&
-            (w.last_sync_snapshot.defiSaver.collateralWbtc > 0 ||
-              w.last_sync_snapshot.defiSaver.debtUsdc > 0),
-        )?.last_sync_snapshot?.defiSaver;
+            snapDefi(w) &&
+            (snapDefi(w)!.collateralWbtc > 0 ||
+              snapDefi(w)!.debtUsdc > 0),
+        );
+        const liveDefi = liveDefiW ? snapDefi(liveDefiW) : undefined;
         if (liveDefi) {
           await persistSystemState({
             ...systemStateRef.current,
@@ -1692,13 +1893,14 @@ export function useAdvisorState() {
         if (!mountedRef.current) return synced;
         setUserWallets(synced);
         writeLocal(storageKey(uid, 'user_wallets'), synced);
-        const liveDefi = synced.find(
+        const liveDefiW = synced.find(
           (w) =>
             w.wallet_type === 'DEFI_SAVER_ARBITRUM' &&
-            w.last_sync_snapshot?.defiSaver &&
-            (w.last_sync_snapshot.defiSaver.collateralWbtc > 0 ||
-              w.last_sync_snapshot.defiSaver.debtUsdc > 0),
-        )?.last_sync_snapshot?.defiSaver;
+            snapDefi(w) &&
+            (snapDefi(w)!.collateralWbtc > 0 ||
+              snapDefi(w)!.debtUsdc > 0),
+        );
+        const liveDefi = liveDefiW ? snapDefi(liveDefiW) : undefined;
         if (liveDefi) {
           await persistSystemState({
             ...systemStateRef.current,
@@ -1889,5 +2091,19 @@ export function useAdvisorState() {
     saveVaultSecretsNow,
     deleteVaultSecretNow,
     refreshNewsRadar,
+    // Phase 1
+    btcOnly,
+    setBtcOnly,
+    capsPct,
+    mnav,
+    carryUsd,
+    realizedProfits,
+    leveragePositions,
+    updateLeveragePosition,
+    markLimitUnfilled,
+    recordLeverageCommand,
+    recordUnwindStep,
+    recordBatchTransfer,
+    appendJournalEvent,
   };
 }

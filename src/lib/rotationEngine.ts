@@ -1,3 +1,5 @@
+import { dynamicCapPct } from '@/lib/phase1/curves';
+import { evaluateRotationLock } from '@/lib/phase1/rotationLock';
 import {
   ALL_DCA_ASSETS,
   VAULT_ASSETS,
@@ -98,6 +100,7 @@ export function derivePortfolioAndRotations(
   cycle: CycleEvaluationResult | null,
   now = new Date(),
   activeSymbols?: readonly AdvisorSymbol[] | null,
+  capsPct?: Record<string, number | null>,
 ): PortfolioAndRotationResult {
   const assetsMetrics = market?.payload?.assets;
   const btcPrice = market?.btc_price_usd ?? 0;
@@ -361,29 +364,15 @@ export function derivePortfolioAndRotations(
 
     // 1. MSTRx mNAV profit rotation
     if (row.asset.symbol === 'MSTRx' && mstrMnav !== null) {
-      if (mstrMnav >= 2.0) {
+      if (mstrMnav > 2.5) {
         rotationTriggers.push({
           asset: row.asset,
           severity: 'ACTION',
           badgeSk: `ROTÁCIA 50 % → ${targetSymbol === 'sUSDS' ? 'sUSDS' : 'BTC'}`,
-          reasonSk: `MSTR mNAV ${mstrMnav.toFixed(2)}× ≥ 2.00× (vysoká prémia)`,
+          reasonSk: `MSTR mNAV ${mstrMnav.toFixed(2)}× > 2.50× — rotácia ziskov do Core BTC`,
           rotatePct: 50,
           rotateQty: Number((row.quantity * 0.5).toFixed(4)),
           rotateUsd: Number((row.valueUsd * 0.5).toFixed(2)),
-          targetSymbol,
-          targetLabelSk,
-        });
-        continue;
-      }
-      if (mstrMnav >= 1.5) {
-        rotationTriggers.push({
-          asset: row.asset,
-          severity: 'ACTION',
-          badgeSk: `ROTÁCIA 25 % → ${targetSymbol === 'sUSDS' ? 'sUSDS' : 'BTC'}`,
-          reasonSk: `MSTR mNAV ${mstrMnav.toFixed(2)}× ≥ 1.50×`,
-          rotatePct: 25,
-          rotateQty: Number((row.quantity * 0.25).toFixed(4)),
-          rotateUsd: Number((row.valueUsd * 0.25).toFixed(2)),
           targetSymbol,
           targetLabelSk,
         });
@@ -437,8 +426,9 @@ export function derivePortfolioAndRotations(
       continue;
     }
 
-    // 4. Portfolio cap hit OR 2Y ALT/BTC percentile >= 90
-    const capHit = row.asset.portfolioCapPct !== null && row.shareOfDcaPct >= row.asset.portfolioCapPct;
+    // 4. Dynamic cap hit OR 2Y ALT/BTC percentile >= 90
+    const dynCap = capsPct && row.asset.symbol in capsPct ? capsPct[row.asset.symbol] : dynamicCapPct(row.asset.portfolioCapPct, cycle?.sBtc ?? 50);
+    const capHit = dynCap !== null && dynCap !== undefined && row.shareOfDcaPct >= dynCap;
     const pct90 = row.altBtcPercentile2y !== null && row.altBtcPercentile2y >= 90;
     if (capHit || pct90) {
       rotationTriggers.push({
@@ -446,7 +436,7 @@ export function derivePortfolioAndRotations(
         severity: 'ACTION',
         badgeSk: `ROTÁCIA 30 % → ${targetSymbol === 'sUSDS' ? 'sUSDS' : 'BTC'}`,
         reasonSk: capHit
-          ? `Dosiahnutý strop portfólia (${row.shareOfDcaPct.toFixed(1)} % ≥ ${row.asset.portfolioCapPct} %)`
+          ? `Dynamický strop (${row.shareOfDcaPct.toFixed(1)} % ≥ ${(dynCap ?? 0).toFixed(1)} %)`
           : `ALT/BTC na ${row.altBtcPercentile2y?.toFixed(0)}. percentile (≥ 90. perc. za 2Y)`,
         rotatePct: 30,
         rotateQty: Number((row.quantity * 0.3).toFixed(4)),
@@ -456,6 +446,41 @@ export function derivePortfolioAndRotations(
       });
     }
   }
+
+  // Phase 1 loss lock: an ACTION rotation/trim is shown only if ALL 3 conditions hold
+  // (profit, dynamic cap exceeded by +3 pp, value ≥ $25). Over the cap in a loss → never sell, new DCA $0.
+  const lockedTriggers: RotationTriggerItem[] = [];
+  for (const t of rotationTriggers) {
+    if (t.severity !== 'ACTION') {
+      lockedTriggers.push(t);
+      continue;
+    }
+    const row = dcaBySymbol[t.asset.symbol];
+    const cap = capsPct && t.asset.symbol in capsPct ? capsPct[t.asset.symbol] : dynamicCapPct(t.asset.portfolioCapPct, cycle?.sBtc ?? 50);
+    // MSTRx (> 2.5× mNAV) and percentile rotations use the cap overshoot from the cap itself
+    const lock = evaluateRotationLock({
+      pnlUsdPct: row?.pnlUsdPct ?? null,
+      gainVsBtcPct: row?.gainVsBtcPct ?? null,
+      rotateToBtc: t.targetSymbol === 'BTC',
+      sharePct: row?.shareOfDcaPct ?? 0,
+      dynamicCapPct: cap ?? null,
+      rotateUsd: t.rotateUsd,
+    });
+    if (lock.allowed) lockedTriggers.push(t);
+    else if (lock.passiveDcaZero) {
+      lockedTriggers.push({
+        ...t,
+        severity: 'WARNING',
+        badgeSk: 'NAD STROPOM V MÍNUSE → DCA $0',
+        reasonSk: 'Nepredávať — nové DCA pre tento token je $0, kým podiel neklesne pod strop.',
+        rotatePct: 0,
+        rotateQty: 0,
+        rotateUsd: 0,
+      });
+    }
+  }
+  rotationTriggers.length = 0;
+  rotationTriggers.push(...lockedTriggers);
 
   const vaultQuantities = Object.fromEntries(
     VAULT_ASSETS.map((v) => [v.symbol, Number((qtyMap[v.symbol] ?? 0).toFixed(4))]),

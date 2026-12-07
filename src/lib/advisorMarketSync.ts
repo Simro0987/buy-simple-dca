@@ -446,6 +446,10 @@ function buildMetrics(
     alt_btc_percentile_2y: pct2y,
     alt_btc_20w_sma: sma20w,
     alt_btc_90d_low: low90d,
+    drawdown_from_ath_pct:
+      closes.length >= 30
+        ? Number(Math.max(0, (1 - closes[closes.length - 1] / Math.max(...closes)) * 100).toFixed(2))
+        : null,
     source,
     sanity_ok: sanityOk,
     sanity_reason: sanityReason,
