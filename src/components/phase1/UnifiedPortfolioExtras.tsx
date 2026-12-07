@@ -13,7 +13,7 @@ function q6(v: number): string {
 }
 
 /** Unified Portfolio (Portfólio + Trezor) Phase 1 extras. */
-export function UnifiedPortfolioExtras({ advisor, p1 }: { advisor: Advisor; p1: ReturnType<typeof usePhase1> }) {
+export function UnifiedPortfolioExtras({ advisor, p1, removedRealizedUsd = 0 }: { advisor: Advisor; p1: ReturnType<typeof usePhase1>; removedRealizedUsd?: number }) {
   const [open, setOpen] = useState<string | null>(null);
   const { tags } = useLiveApy();
   const { portfolio, vault, systemState, marketCache } = advisor;
@@ -60,8 +60,11 @@ export function UnifiedPortfolioExtras({ advisor, p1 }: { advisor: Advisor; p1: 
 
       <section data-testid="realized-profits" className="obsidian-card px-3.5 py-2.5 space-y-1">
         <p className="text-[11px] text-zinc-300 flex items-center gap-1.5">
-          <Trophy className="w-3.5 h-3.5 text-amber-300" /> Vybrané zisky (kumulatívne): <strong className="text-white data-value">{fmtUsd(advisor.realizedProfits.totalUsd, 2)}</strong>
+          <Trophy className="w-3.5 h-3.5 text-amber-300" /> Vybrané zisky (kumulatívne): <strong className="text-white data-value">{fmtUsd(Math.round((advisor.realizedProfits.totalUsd + removedRealizedUsd) * 100) / 100, 2)}</strong>
         </p>
+        {removedRealizedUsd !== 0 && (
+          <p className="text-[10px] text-zinc-500">vrátane odobratých pozícií: {fmtUsd(removedRealizedUsd, 2)}</p>
+        )}
         {Object.keys(advisor.realizedProfits.bySymbol).length > 0 && (
           <p className="text-[10px] text-zinc-500">
             {Object.entries(advisor.realizedProfits.bySymbol)

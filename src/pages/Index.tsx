@@ -1,3 +1,6 @@
+import { usePhase2 } from '@/components/phase2/usePhase2';
+import { WatchlistPanel } from '@/components/phase2/WatchlistPanel';
+import { RemovalPanel } from '@/components/phase2/RemovalPanel';
 import { Suspense, lazy, useState } from 'react';
 import {
   Activity,
@@ -43,6 +46,7 @@ export default function Index() {
   const { user, signOut } = useAuth();
   const advisor = useAdvisorState();
   const p1 = usePhase1(advisor);
+  const p2 = usePhase2(advisor, p1);
   const [activeTabRaw, setActiveTab] = useState<WorkspaceTab>('advisor');
   // Phase 1: Trezor is merged into the unified Portfolio tab
   const activeTab: WorkspaceTab = activeTabRaw === 'vault' ? 'portfolio' : activeTabRaw;
@@ -259,6 +263,7 @@ export default function Index() {
         ) : (
           <>
             {activeTab === 'advisor' && <TodayBox advisor={advisor} p1={p1} />}
+            {activeTab === 'advisor' && <WatchlistPanel p2={p2} />}
             {activeTab === 'advisor' && (
               <AdvisorScreen
                 systemState={advisor.systemState}
@@ -308,7 +313,8 @@ export default function Index() {
 
             {activeTab === 'advisor' && <LeverageModule advisor={advisor} p1={p1} />}
 
-            {activeTab === 'portfolio' && <UnifiedPortfolioExtras advisor={advisor} p1={p1} />}
+            {activeTab === 'portfolio' && <UnifiedPortfolioExtras advisor={advisor} p1={p1} removedRealizedUsd={p2.realizedRemovedUsd} />}
+            {activeTab === 'portfolio' && <RemovalPanel p2={p2} />}
             {activeTab === 'portfolio' && (
               <PortfolioScreen
                 market={advisor.marketCache}

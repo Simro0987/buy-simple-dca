@@ -118,6 +118,18 @@ const TX_TYPE_META: Record<AdvisorTransaction['tx_type'], { label: string; pillC
     label: 'DeFi páka',
     pillClass: 'bg-purple-500/12 text-purple-300 border-purple-400/28',
   },
+  POSITION_ADDED: {
+    label: 'Nová pozícia (Auto-Sync)',
+    pillClass: 'bg-emerald-500/12 text-emerald-300 border-emerald-500/28',
+  },
+  REMOVAL_CONFIRMED: {
+    label: 'Presun potvrdený',
+    pillClass: 'bg-amber-500/12 text-amber-300 border-amber-500/28',
+  },
+  POSITION_REMOVED: {
+    label: 'Pozícia odobratá',
+    pillClass: 'bg-zinc-500/12 text-zinc-300 border-zinc-500/28',
+  },
 };
 
 export function LimitsJournalScreen({
@@ -157,7 +169,7 @@ export function LimitsJournalScreen({
       if (filter === 'ALL') return true;
       if (filter === 'DCA') return tx.tx_type === 'BUY_DCA';
       if (filter === 'LIMIT') return tx.tx_type === 'BUY_LIMIT' || tx.tx_type === 'LIMIT_UNFILLED';
-      if (filter === 'ROTATION') return tx.tx_type === 'ROTATE_TO_BTC';
+      if (filter === 'ROTATION') return tx.tx_type === 'ROTATE_TO_BTC' || tx.tx_type === 'REMOVAL_CONFIRMED' || tx.tx_type === 'POSITION_REMOVED';
       if (filter === 'VAULT') {
         return (
           tx.tx_type === 'DRIP_OUT_VAULT' ||

@@ -44,6 +44,8 @@ import { CopyPill, NetworkBadge, formatDotDecimal } from '@/components/advisor/T
 import { NewsCarousel } from '@/components/phase1/NewsCarousel';
 import { useLiveApy } from '@/components/phase1/useLiveApy';
 import { AssetLiveTags } from '@/components/phase1/AssetLiveTags';
+import { RoutesPanel } from '@/components/phase2/RoutesPanel';
+import { ASSET_ROUTE_TOKENS, type NetworkId as RouteNetworkId } from '@/engines/curatorEngine';
 import { atrLimitDiscountPct } from '@/lib/phase1/format';
 import { TokenLogo } from '@/components/TokenLogo';
 
@@ -105,6 +107,9 @@ const ZONE_GLOW_CLASSES: Record<CycleEvaluationResult['zone']['tone'], string> =
 };
 
 type NetworkFilterTab = 'ALL' | 'ARBITRUM' | 'SOLANA';
+
+/** Networks of the base advisor universe (Arbitrum · Solana · Hyperliquid) — no new-network gas note there. */
+const ROUTE_USED_NETWORKS: ReadonlySet<RouteNetworkId> = new Set<RouteNetworkId>(['ARBITRUM', 'SOLANA', 'HYPERLIQUID']);
 
 export function AdvisorScreen({
   systemState,
@@ -1126,6 +1131,20 @@ export function AdvisorScreen({
                         +{formatUsd(krok0ReflowUsd, 2)} presmerované zo Satelitov / High-Beta do CORE (BTC)
                       </span>
                     </div>
+                  )}
+
+                  {/* Phase 2 Curator: 3–5 best working non-KYC routes (lazy live quotes) */}
+                  {!order.redirectedToSusds && ASSET_ROUTE_TOKENS[order.asset.symbol] && order.totalUsd > 0 && (
+                    <RoutesPanel
+                      target={{
+                        network: ASSET_ROUTE_TOKENS[order.asset.symbol].network,
+                        outAddress: ASSET_ROUTE_TOKENS[order.asset.symbol].address,
+                        outDecimals: ASSET_ROUTE_TOKENS[order.asset.symbol].decimals,
+                        hlSymbol: ASSET_ROUTE_TOKENS[order.asset.symbol].hlSymbol,
+                      }}
+                      inUsd={order.totalUsd}
+                      usedNetworks={ROUTE_USED_NETWORKS}
+                    />
                   )}
 
                   {/* Dynamic 67/33 BTC Custody Splitter Hint */}
