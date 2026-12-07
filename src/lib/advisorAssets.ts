@@ -309,7 +309,11 @@ export type AdvisorTxType =
   // Phase 1 journal-only events (no quantity effect on holdings)
   | 'LIMIT_UNFILLED'
   | 'BATCH_TRANSFER'
-  | 'DEFI_LEVERAGE';
+  | 'DEFI_LEVERAGE'
+  // Phase 2 lifecycle events (discovery positions)
+  | 'POSITION_ADDED'
+  | 'REMOVAL_CONFIRMED'
+  | 'POSITION_REMOVED';
 
 export type LimitOrderStatus = 'OPEN' | 'FILLED' | 'EXPIRED' | 'CANCELLED';
 

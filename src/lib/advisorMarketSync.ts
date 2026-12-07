@@ -223,7 +223,7 @@ async function fetchHyperliquidHypeDaily(): Promise<DailyCandle[] | null> {
     .filter((c) => c.close > 0);
 }
 
-async function fetchYahooViaProxy(ticker: string): Promise<DailyCandle[] | null> {
+export async function fetchYahooViaProxy(ticker: string): Promise<DailyCandle[] | null> {
   const baseUrl = import.meta.env.VITE_SUPABASE_URL;
   const anonKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
   if (!baseUrl) return null;

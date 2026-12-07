@@ -2,7 +2,7 @@
 // journal, limits, settings). Only app keys are exported; secrets are never stored in these keys.
 
 export const BACKUP_VERSION = 1;
-export const BACKUP_KEY_PREFIXES = ['btc_cycle_advisor_v1:', 'phase1_'] as const;
+export const BACKUP_KEY_PREFIXES = ['btc_cycle_advisor_v1:', 'phase1_', 'phase2_'] as const;
 /** Never export anything that looks like a credential. */
 const DENY = /(secret|token|apikey|api_key|private|seed|mnemonic|password|session|auth)/i;
 
