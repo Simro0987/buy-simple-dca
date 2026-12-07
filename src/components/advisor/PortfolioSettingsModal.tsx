@@ -1,3 +1,4 @@
+import { CustodyTagSelect, Phase8WalletPrefs } from '@/components/phase8/Phase8WalletPrefs';
 import { JsonBackupSection } from '@/components/phase1/JsonBackupSection';
 import { useEffect, useState } from 'react';
 import {
@@ -763,6 +764,8 @@ export function PortfolioSettingsModal({
               </div>
             </form>
 
+            <Phase8WalletPrefs />
+
             {/* Saved Wallets List */}
             <div className="space-y-2">
               <h3 className="text-xs font-semibold text-zinc-300">
@@ -790,6 +793,7 @@ export function PortfolioSettingsModal({
                               <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-zinc-300">
                                 {WALLET_TYPE_LABELS_SK[w.wallet_type]}
                               </span>
+                              <CustodyTagSelect address={w.address} walletType={w.wallet_type} />
                             </div>
                             <p className="text-[11px] text-zinc-400 data-value truncate mt-0.5">
                               {w.address}

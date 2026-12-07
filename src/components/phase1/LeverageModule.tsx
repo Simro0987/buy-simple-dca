@@ -22,6 +22,7 @@ export function LeverageModule({ advisor, p1 }: { advisor: Advisor; p1: ReturnTy
         <Landmark className="w-3.5 h-3.5 text-purple-300" /> DeFi páka · 67 % Cold Storage / max 33 % DeFi
       </h2>
       <AaveAccountCard p1={p1} />
+      <KaminoLiveCard p1={p1} />
       {keys.map((k) => {
         const b = p1.leverageBoxes[k];
         const tone =
@@ -166,6 +167,43 @@ export function LeverageModule({ advisor, p1 }: { advisor: Advisor; p1: ReturnTy
 const fmtQty = (q: number) => (q >= 1 ? q.toFixed(4) : q.toPrecision(4)).replace(/(\.\d*?[1-9])0+$/, '$1');
 
 /** Phase 7 — live Aave V3 (Arbitrum) shared account, 1:1 with DeFi Saver (read-only on-chain). */
+function KaminoLiveCard({ p1 }: { p1: ReturnType<typeof usePhase1> }) {
+  const k = p1.kaminoLive;
+  if (!k) return null;
+  const p = k.position;
+  const short = `${k.wallet.slice(0, 4)}…${k.wallet.slice(-4)}`;
+  return (
+    <div data-testid="kamino-live" className="rounded-xl bg-[#111620] border border-teal-400/25 p-3 space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-white">Kamino · živá pozícia (read-only)</p>
+        <p className="text-[10px] text-zinc-500 data-value whitespace-nowrap">{short}{k.fromSettings ? '' : ' · hlavná SOL'}</p>
+      </div>
+      {k.loading ? (
+        <p className="text-[11px] text-zinc-400">Načítavam Kamino API…</p>
+      ) : p && p.totalDepositUsd > 0 ? (
+        <div className="grid grid-cols-3 gap-1 text-[10px] data-value">
+          {[
+            ['JitoSOL kolaterál', fmtUsd(p.jitoCollateralUsd, 0)],
+            ['USDC dlh', fmtUsd(p.debtUsd, 0)],
+            ['LTV', `${p.ltvPct.toFixed(1)} %`],
+            ['Páka', `${p.leverage.toFixed(2)}×`],
+            ['Likv. LTV', `${p.liquidationLtvPct.toFixed(0)} %`],
+            ['Likvidácia', k.liqPriceUsd === null ? '—' : `${fmtUsd(k.liqPriceUsd, 2)} ${k.priceSk}`],
+          ].map(([l, v]) => (
+            <div key={l} className="rounded-md bg-white/[0.03] border border-white/[0.05] px-1.5 py-1 min-w-0">
+              <p className="text-zinc-500 leading-tight">{l}</p>
+              <p className="text-zinc-100 font-medium leading-tight break-words">{v}</p>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[11px] text-zinc-400">Na Kamino (Main Market) zatiaľ žiadna pozícia — štartovací príkaz je v boxe JitoSOL.</p>
+      )}
+      {k.error && <p className="text-[10px] text-amber-300 break-words">{k.error}</p>}
+    </div>
+  );
+}
+
 function AaveAccountCard({ p1 }: { p1: ReturnType<typeof usePhase1> }) {
   const acc = p1.aaveAccount;
   if (!acc) return null;

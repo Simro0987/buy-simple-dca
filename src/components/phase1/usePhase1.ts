@@ -11,6 +11,9 @@ import { suggestBatchTransfers } from '@/lib/phase1/batchTransfers';
 import { useLiveApy } from './useLiveApy';
 import { aaveAccountMetrics, multiCollateralView } from '@/lib/phase7/aaveAccount';
 import { planLoanShift } from '@/lib/phase7/loanShifter';
+import { useKaminoPosition, usePhase8Prefs } from '@/hooks/usePhase8Data';
+import { JITOSOL_MINT, kaminoLiquidationPrice } from '@/lib/phase8/kamino';
+import type { WalletSyncSnapshot } from '@/lib/walletSync';
 
 export type Advisor = ReturnType<typeof useAdvisorState>;
 
@@ -25,6 +28,25 @@ export function usePhase1(a: Advisor) {
   // Phase 7: live Aave V3 (Arbitrum) account — Smart Wallet from Settings, else the main Arbitrum address
   const liveAave = a.walletDrift.latestDefiSaver;
   const liveWstEth = liveAave?.collateralWstEth ?? 0;
+  // Phase 8: Kamino (JitoSOL) — wallet from Settings, else the main Solana address; live via the public Kamino API
+  const prefs = usePhase8Prefs();
+  const solWallet = a.userWallets.find((w) => w.wallet_type === 'SOLANA')?.address ?? null;
+  const kaminoWallet = prefs.kaminoWallet.trim() || solWallet;
+  const kamino = useKaminoPosition(kaminoWallet);
+  const jito = useMemo(() => {
+    let qty = 0;
+    let px: number | null = null;
+    for (const w of a.userWallets) {
+      const snap = w.last_sync_snapshot as WalletSyncSnapshot | undefined;
+      for (const t of snap?.discoveredTokens ?? []) {
+        if (t.mintOrAddress === JITOSOL_MINT) {
+          qty += t.quantity;
+          if (t.priceUsd > 0) px = t.priceUsd;
+        }
+      }
+    }
+    return { qty, px };
+  }, [a.userWallets]);
 
   const gate = useMemo(
     () => evaluateMacroGate(btcPx, m?.btc_200w_sma ?? null, a.cycle.above200wSma),
@@ -69,19 +91,29 @@ export function usePhase1(a: Advisor) {
         heldQty: Math.max(heldQty('wstETH'), liveWstEth),
         totalQty: Math.max(heldQty('wstETH'), liveWstEth),
       }),
-      // Kamino USDC borrow APY live from DefiLlama (last-known fallback); price = SOL (qty entered in SOL)
-      JitoSOL: evaluateLeverageBox('JitoSOL', {
-        ...pos('JitoSOL'),
-        priceUsd: px('SOL'),
-        borrowApyPct: kaminoBorrow?.borrowApyPct ?? null,
-        sBtc,
-        depositQty: px('SOL') ? orderUsd('SOL') / px('SOL')! : 0,
-        heldQty: heldQty('SOL'),
-        totalQty: heldQty('SOL'),
-      }),
+      // Kamino USDC borrow APY live from DefiLlama (last-known fallback). Phase 8: priced in JitoSOL when the wallet
+      // holds JitoSOL (live price), collateral / debt from the live Kamino obligation; else SOL units as before.
+      JitoSOL: (() => {
+        const kp = kamino.position;
+        const usePx = jito.px ?? px('SOL');
+        const inJito = jito.px !== null;
+        const coll = kp && usePx ? kp.jitoCollateralUsd / usePx : pos('JitoSOL').collateralQty;
+        const held = inJito ? jito.qty : heldQty('SOL');
+        return evaluateLeverageBox('JitoSOL', {
+          collateralQty: coll,
+          debtUsd: kp ? kp.debtUsd : pos('JitoSOL').debtUsd,
+          priceUsd: usePx,
+          borrowApyPct: kaminoBorrow?.borrowApyPct ?? null,
+          sBtc,
+          depositQty: px('SOL') && !inJito ? orderUsd('SOL') / px('SOL')! : 0,
+          heldQty: held,
+          totalQty: held + coll,
+          unitSk: inJito ? 'JitoSOL' : undefined,
+        });
+      })(),
     };
     return boxes;
-  }, [a.execution.orders, assets, a.leverage.aaveUsdcBorrowApy, a.cycle.sBtc, a.leveragePositions, a.systemState.defi_collateral_wbtc, a.systemState.defi_debt_usdc, a.systemState.cold_storage_btc, a.portfolio.dcaBySymbol, a.portfolio.custody, btcPx, kaminoBorrow, liveWstEth, liveAave]);
+  }, [a.execution.orders, assets, a.leverage.aaveUsdcBorrowApy, a.cycle.sBtc, a.leveragePositions, a.systemState.defi_collateral_wbtc, a.systemState.defi_debt_usdc, a.systemState.cold_storage_btc, a.portfolio.dcaBySymbol, a.portfolio.custody, btcPx, kaminoBorrow, liveWstEth, liveAave, kamino.position, jito]);
 
   // Phase 7: shared multi-collateral Aave V3 account, 1:1 with DeFi Saver (on-chain base values)
   const aaveAccount = useMemo(() => {
@@ -217,5 +249,12 @@ export function usePhase1(a: Advisor) {
     [a.cycle.sBtc, a.portfolio.dcaHoldings, a.systemState.defi_debt_usdc, a.leveragePositions, a.vault.holdings],
   );
 
-  return { gate, smartTiming, kaminoBorrow, leverageBoxes, nearLiq, borrowBrake, today, snowball, batches, buyTimer, profitDrip, aaveAccount, loanShift };
+  const kaminoLive = useMemo(() => {
+    const kp = kamino.position;
+    if (!kaminoWallet) return null;
+    const p = jito.px ?? assets?.SOL?.price_usd ?? null;
+    return { wallet: kaminoWallet, fromSettings: !!prefs.kaminoWallet.trim(), position: kp, error: kamino.error, loading: kamino.loading, liqPriceUsd: kaminoLiquidationPrice(p, kp), priceSk: jito.px ? 'JitoSOL' : 'SOL' };
+  }, [kamino, kaminoWallet, prefs.kaminoWallet, jito.px, assets]);
+
+  return { kaminoLive, gate, smartTiming, kaminoBorrow, leverageBoxes, nearLiq, borrowBrake, today, snowball, batches, buyTimer, profitDrip, aaveAccount, loanShift };
 }

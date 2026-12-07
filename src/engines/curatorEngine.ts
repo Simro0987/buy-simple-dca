@@ -51,7 +51,8 @@ registerNetwork({ id: 'AVALANCHE', labelSk: 'Avalanche (AVAX)', chainId: 43114, 
  * Phase 7 — hard allow-list of DCA networks (Discovery, Watchlist, promotions / weekly DCA orders).
  * Ethereum L1 is banned for DCA; it is allowed ONLY for batch transfers (see `l1BatchTransferAllowed`).
  */
-export const ALLOWED_DCA_NETWORKS: readonly NetworkId[] = ['ARBITRUM', 'SOLANA', 'BASE', 'OPTIMISM', 'POLYGON', 'AVALANCHE', 'BNB', 'ROBINHOOD'];
+// Phase 8 (Ryan t25u): the DCA ban blocks ONLY Ethereum L1 — HyperEVM (HYPE) and every other low-cost chain stay allowed.
+export const ALLOWED_DCA_NETWORKS: readonly NetworkId[] = ['ARBITRUM', 'SOLANA', 'BASE', 'OPTIMISM', 'POLYGON', 'AVALANCHE', 'BNB', 'ROBINHOOD', 'HYPERLIQUID'];
 const ALLOWED_DCA_SET = new Set<string>(ALLOWED_DCA_NETWORKS);
 export function isDcaNetworkAllowed(network: string | null | undefined): boolean {
   return !!network && ALLOWED_DCA_SET.has(network);

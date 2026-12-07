@@ -126,7 +126,8 @@ describe('leverage module', () => {
   it('boost to target LTV when allowed (also below 200W SMA)', () => {
     const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 0, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 });
     expect(b.action).toBe('BOOST');
-    expect(b.headlineSk).toBe('PRIESTOR NA BOOST — Boost na 1.40×: požičaj $40056.03 USDC');
+    expect(b.headlineSk).toBe('PRIESTOR NA BOOST — POŽIČAJ $40056.03 USDC'); // Phase 8 wording (debt $0)
+    expect(b.options[0].labelSk).toContain('Boost na 1.40×');
     expect(b.state).toBe('B');
   });
   it('LTV over limit → add collateral / repay first', () => {
@@ -167,8 +168,8 @@ describe('leverage module', () => {
       expect(b.action).toBe('BOOST');
       expect(b.options[0].copyValue).toBe((Math.ceil(B * 100) / 100).toFixed(2));
     }
-    expect(evaluateLeverageBox('wstETH', { collateralQty: 1, debtUsd: 0, priceUsd: 3000, borrowApyPct: 5, sBtc: 30 }).headlineSk).toMatch(/Boost na 1\.30×/);
-    expect(evaluateLeverageBox('JitoSOL', { collateralQty: 1, debtUsd: 0, priceUsd: 200, borrowApyPct: 5, sBtc: 30 }).headlineSk).toMatch(/Boost na 1\.20×/);
+    expect(evaluateLeverageBox('wstETH', { collateralQty: 1, debtUsd: 0, priceUsd: 3000, borrowApyPct: 5, sBtc: 30 }).commandSk).toMatch(/Boost na 1\.30×/);
+    expect(evaluateLeverageBox('JitoSOL', { collateralQty: 1, debtUsd: 0, priceUsd: 200, borrowApyPct: 5, sBtc: 30 }).commandSk).toMatch(/Boost na 1\.20×/);
   });
   it('LTV exactly at target → HOLD (drž)', () => {
     const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 28600, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 });
@@ -186,7 +187,8 @@ describe('leverage module', () => {
     const b = evaluateLeverageBox('JitoSOL', { collateralQty: 0, debtUsd: 0, priceUsd: 200, borrowApyPct: 5, sBtc: 30, heldQty: 3 });
     expect(b.action).toBe('FIRST_DEPOSIT');
     expect(b.options[0].copyValue).toBe('0.9900');
-    expect(b.options[0].labelSk).toBe('Vlož kolaterál: 0.9900 SOL ($198.00)');
+    expect(b.options[0].labelSk).toBe('Krok 1: vlož 0.9900 SOL ($198.00) = 33 % z držby · rezerva 0.05 SOL na gas');
+    expect(b.options[1].copyLabelSk).toBe('Kopírovať USDC');
     expect(evaluateLeverageBox('JitoSOL', { collateralQty: 0, debtUsd: 0, priceUsd: 200, borrowApyPct: 5, sBtc: 30 }).action).toBe('NO_POSITION');
     expect(evaluateLeverageBox('JitoSOL', { collateralQty: 0, debtUsd: 0, priceUsd: null, borrowApyPct: 5, sBtc: 30 }).action).toBe('NO_DATA');
   });

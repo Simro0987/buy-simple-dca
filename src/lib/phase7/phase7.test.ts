@@ -190,10 +190,10 @@ const cand = (o: Partial<DiscoveryCandidate>): DiscoveryCandidate => ({
 });
 
 describe('Phase 7 — Ethereum L1 banned for DCA (allowed low-cost networks)', () => {
-  it('allow-list = Arbitrum, Solana, Base, Optimism, Polygon, Avalanche, BNB, Robinhood', () => {
-    expect([...ALLOWED_DCA_NETWORKS].sort()).toEqual(['ARBITRUM', 'AVALANCHE', 'BASE', 'BNB', 'OPTIMISM', 'POLYGON', 'ROBINHOOD', 'SOLANA']);
+  it('allow-list = every low-cost chain incl. HyperEVM; only Ethereum L1 is banned (Phase 8 / t25u)', () => {
+    expect([...ALLOWED_DCA_NETWORKS].sort()).toEqual(['ARBITRUM', 'AVALANCHE', 'BASE', 'BNB', 'HYPERLIQUID', 'OPTIMISM', 'POLYGON', 'ROBINHOOD', 'SOLANA']);
     expect(isDcaNetworkAllowed('ETHEREUM')).toBe(false);
-    expect(isDcaNetworkAllowed('HYPERLIQUID')).toBe(false);
+    expect(isDcaNetworkAllowed('HYPERLIQUID')).toBe(true);
   });
   it('chooseNetwork never picks Ethereum L1; SKY (L1 only) → no DCA network', () => {
     const sky = chooseNetwork([{ network: 'ETHEREUM', liquidityUsd: 1e8 }], new Set());
