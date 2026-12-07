@@ -402,6 +402,8 @@ export interface MarketCache {
   mvrv_source: 'ONCHAIN' | 'FALLBACK_200WSMA' | null;
   fear_greed_index: number | null;
   mstr_mnav: number | null;
+  /** Phase 4: true when mstr_mnav is the last known value (NASDAQ closed / API gap) */
+  mstr_mnav_is_last_known?: boolean;
   aave_usdc_borrow_apy?: number | null;
   aave_apy_source?: 'DEFILLAMA_LIVE' | 'ONCHAIN_RPC' | 'UNAVAILABLE' | null;
   nasdaq_open: boolean;

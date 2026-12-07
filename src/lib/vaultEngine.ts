@@ -253,7 +253,9 @@ export function evaluateVaultEngine(
       stoppedBy20PctFloor: false,
       stopBadgeSk: null,
       acceleratorApplied,
-      acceleratorBadgeSk: acceleratorApplied ? capitulation.acceleratorBadgeSk : null,
+      acceleratorBadgeSk: acceleratorApplied && capitulation.acceleratorBadgeSk
+        ? capitulation.acceleratorBadgeSk.replace(/\+\d+(?:[.,]\d+)?\s?%/, formatAmmoPace(ratePct))
+        : null,
       deleverageCalloutSk: null,
       outStaySusdsUsd: 0,
       outPendingSolanaBridgeUsd: 0,
@@ -324,4 +326,15 @@ export function evaluateVaultEngine(
     weeklyDrip,
     solanaBridge,
   };
+}
+
+/** Phase 4 — the ONE bear-ammo pace string (thermometer text, 80/20 Trezor box, Radar dna all read weeklyDrip.ratePct). */
+export function formatAmmoPace(ratePct: number): string {
+  return `+${(Math.round(ratePct * 10) / 10).toFixed(1)} %`;
+}
+
+/** Rewrites the static "+N % … z Bear-munície" in the cycle-zone sentence to the live computed pace. */
+export function syncAmmoPaceText(text: string, drip: { direction: string; ratePct: number } | null | undefined): string {
+  if (!text || !drip || drip.direction !== 'DRIP_IN') return text;
+  return text.replace(/\+\d+(?:[.,]\d+)?\s?%(?=(?:\s+týždenne)?\s+z Bear-munície)/, formatAmmoPace(drip.ratePct));
 }

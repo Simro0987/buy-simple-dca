@@ -12,7 +12,7 @@ import {
   Vault,
 } from 'lucide-react';
 import type { AdvisorSymbol, SystemState } from '@/lib/advisorAssets';
-import type { VaultEngineResult } from '@/lib/vaultEngine';
+import { formatAmmoPace, type VaultEngineResult } from '@/lib/vaultEngine';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import { formatPriceUsd, formatUsd } from '@/components/advisor/formatters';
 import { CopyPill, NetworkBadge, formatDotDecimal } from '@/components/advisor/TerminalPrimitives';
@@ -177,7 +177,7 @@ export function VaultScreen({
           <span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-300 border border-emerald-500/28 data-value">
             Tempo:{' '}
             {weeklyDrip.direction === 'DRIP_IN'
-              ? `+${weeklyDrip.ratePct.toFixed(1)} % / týž.`
+              ? `${formatAmmoPace(weeklyDrip.ratePct)} / týž.`
               : weeklyDrip.direction === 'DRIP_OUT'
                 ? `-${weeklyDrip.ratePct.toFixed(1)} % / týž.`
                 : '0 % / týž.'}
@@ -352,36 +352,39 @@ export function VaultScreen({
 
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="obsidian-tile p-2.5 space-y-1.5">
-            <p className="text-[10px] text-emerald-400 font-medium">GLDx · 42.86 %</p>
+            <p className="text-[10px] text-emerald-400 font-medium whitespace-nowrap leading-tight">GLDx<span className="block data-value">42.86&nbsp;%</span></p>
             <p className="text-xs font-semibold text-white data-value">
               {formatUsd(solanaBridge.gldxUsd, 0)}
             </p>
             <CopyPill
               valueToCopy={formatDotDecimal(solanaBridge.gldxUsd, 2)}
-              label="Kopírovať"
-              className="w-full"
+              label="Kopír."
+              ariaLabel="Kopírovať sumu v USD"
+              className="w-full whitespace-nowrap"
             />
           </div>
           <div className="obsidian-tile p-2.5 space-y-1.5">
-            <p className="text-[10px] text-amber-300 font-medium">SPYx · 37.14 %</p>
+            <p className="text-[10px] text-amber-300 font-medium whitespace-nowrap leading-tight">SPYx<span className="block data-value">37.14&nbsp;%</span></p>
             <p className="text-xs font-semibold text-white data-value">
               {formatUsd(solanaBridge.spyxUsd, 0)}
             </p>
             <CopyPill
               valueToCopy={formatDotDecimal(solanaBridge.spyxUsd, 2)}
-              label="Kopírovať"
-              className="w-full"
+              label="Kopír."
+              ariaLabel="Kopírovať sumu v USD"
+              className="w-full whitespace-nowrap"
             />
           </div>
           <div className="obsidian-tile p-2.5 space-y-1.5">
-            <p className="text-[10px] text-amber-300 font-medium">BRK.Bx · 20.00 %</p>
+            <p className="text-[10px] text-amber-300 font-medium whitespace-nowrap leading-tight">BRK.Bx<span className="block data-value">20.00&nbsp;%</span></p>
             <p className="text-xs font-semibold text-white data-value">
               {formatUsd(solanaBridge.brkbxUsd, 0)}
             </p>
             <CopyPill
               valueToCopy={formatDotDecimal(solanaBridge.brkbxUsd, 2)}
-              label="Kopírovať"
-              className="w-full"
+              label="Kopír."
+              ariaLabel="Kopírovať sumu v USD"
+              className="w-full whitespace-nowrap"
             />
           </div>
         </div>
@@ -422,6 +425,7 @@ export function VaultScreen({
             />
             <button
               type="button"
+              title="Zapísať odliv (WBTC → sUSDS)"
               disabled={
                 cycle.noSellLock ||
                 busyAction === 'vault_out' ||
@@ -437,7 +441,7 @@ export function VaultScreen({
               className="flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 font-semibold text-xs disabled:opacity-40 transition"
             >
               <ArrowUpRight className="w-4 h-4 shrink-0" />
-              <span className="truncate">Zapísať odliv (WBTC → sUSDS)</span>
+              <span className="truncate">Zapísať odliv</span>
             </button>
           </div>
 
@@ -471,6 +475,7 @@ export function VaultScreen({
             />
             <button
               type="button"
+              title="Zapísať prítok do BTC (Munícia → WBTC)"
               disabled={busyAction === 'vault_in' || inFromSusds + inFromGldx <= 0}
               onClick={() =>
                 runBusy('vault_in', async () => {
@@ -481,7 +486,7 @@ export function VaultScreen({
               className="flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 font-semibold text-xs disabled:opacity-40 transition"
             >
               <ArrowDownRight className="w-4 h-4 shrink-0" />
-              <span className="truncate">Zapísať prítok do BTC (Munícia → WBTC)</span>
+              <span className="truncate">Zapísať prítok</span>
             </button>
           </div>
         </div>

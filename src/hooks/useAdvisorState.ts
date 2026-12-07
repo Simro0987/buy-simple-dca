@@ -63,7 +63,7 @@ import { evaluateDefiSaverLeverage } from '@/lib/leverageEngine';
 import { summarizeSentinelAlerts } from '@/lib/sentinelEngine';
 import { checkDailyBriefingQuota } from '@/lib/briefingSanitizer';
 import { dampMap, dynamicCapPct, type DampedValue } from '@/lib/phase1/curves';
-import { pickLiveOrLastKnown, type LastKnown } from '@/lib/phase1/lastKnown';
+import { applyMnavFallback, type LastKnown } from '@/lib/phase1/lastKnown';
 import { carryForWeek, computeRealizedProfits, isoWeekKey, type CarryOver } from '@/lib/phase1/realized';
 import type { LeverageAssetKey } from '@/lib/phase1/leverage';
 import type { BatchRouteKey } from '@/lib/phase1/batchTransfers';
@@ -143,9 +143,22 @@ export function useAdvisorState() {
   const [limitOrders, setLimitOrders] = useState<AdvisorLimitOrder[]>(() =>
     readLocal<AdvisorLimitOrder[]>(storageKey(uid, 'limit_orders'), []),
   );
-  const [marketCache, setMarketCache] = useState<MarketCache | null>(() =>
+  const [rawMarketCache, setMarketCache] = useState<MarketCache | null>(() =>
     readLocal<MarketCache | null>(storageKey(uid, 'market_cache'), null),
   );
+  // Phase 4: ONE mNAV fallback for every consumer — outside NASDAQ hours / API gaps the last valid
+  // mNAV (> 0, persisted in localStorage) replaces 0 / null and is flagged `mstr_mnav_is_last_known`.
+  const mnavLastKnownRef = useRef<LastKnown | null>(
+    readLocal<LastKnown | null>(storageKey(uid, 'phase1_mnav_last_known'), null),
+  );
+  const mnavApplied = useMemo(() => applyMnavFallback(rawMarketCache, mnavLastKnownRef.current), [rawMarketCache]);
+  const marketCache = mnavApplied.market;
+  useEffect(() => {
+    if (mnavApplied.next && !mnavApplied.isLastKnown && mnavApplied.next !== mnavLastKnownRef.current) {
+      mnavLastKnownRef.current = mnavApplied.next;
+      writeLocal(storageKey(uid, 'phase1_mnav_last_known'), mnavApplied.next);
+    }
+  }, [mnavApplied, uid]);
   const [protocolAlerts, setProtocolAlerts] = useState<ProtocolAlertRow[]>(() =>
     readLocal<ProtocolAlertRow[]>(storageKey(uid, 'protocol_alerts'), []),
   );
@@ -559,20 +572,8 @@ export function useAdvisorState() {
     return out;
   }, [dampedCaps]);
 
-  // Phase 1: MSTR mNAV — outside NASDAQ hours / API gaps keep the last known value (never 0.00×)
-  const mnavLastKnownRef = useRef<LastKnown | null>(
-    readLocal<LastKnown | null>(storageKey(uid, 'phase1_mnav_last_known'), null),
-  );
-  const mnav = useMemo(
-    () => pickLiveOrLastKnown(marketCache?.mstr_mnav ?? null, mnavLastKnownRef.current),
-    [marketCache?.mstr_mnav],
-  );
-  useEffect(() => {
-    if (mnav.next && !mnav.isLastKnown) {
-      mnavLastKnownRef.current = mnav.next;
-      writeLocal(storageKey(uid, 'phase1_mnav_last_known'), mnav.next);
-    }
-  }, [mnav, uid]);
+  // Phase 1/4: MSTR mNAV — marketCache already carries the shared last-known fallback (see above)
+  const mnav = { value: marketCache?.mstr_mnav ?? null };
 
   const portfolio = useMemo(
     () =>

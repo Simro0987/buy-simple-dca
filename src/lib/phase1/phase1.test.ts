@@ -7,6 +7,8 @@ import {
   evaluateSmartTiming, fmtPct, fmtNum, atrLimitDiscountPct, pickLiveOrLastKnown,
   composeSBtc, pickApyTags, buildBackup, parseBackup, restoreBackup, buildTodayVerdict,
 } from '@/lib/phase1';
+import { loopBorrowToTargetUsd, toTargetFix } from '@/lib/phase1/leverage';
+import { applyMnavFallback, formatMnav } from '@/lib/phase1/lastKnown';
 
 describe('smooth curves', () => {
   it('interpolates continuously with no jumps for every 1 point of S_BTC', () => {
@@ -121,7 +123,7 @@ describe('leverage module', () => {
   it('boost to target LTV when allowed (also below 200W SMA)', () => {
     const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 0, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 });
     expect(b.action).toBe('BOOST');
-    expect(b.commandSk).toContain('Boost 1.4×');
+    expect(b.headlineSk).toBe('Boost na 1.40×: požičaj $40056.03 USDC');
   });
   it('LTV over limit → add collateral / repay first', () => {
     const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 60000, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 });
@@ -134,9 +136,76 @@ describe('leverage module', () => {
     expect(unwindLadder(1000)).toEqual([330, 330, 340]);
     expect(evaluateLeverageBox('JitoSOL', { collateralQty: 10, debtUsd: 0, priceUsd: 200, borrowApyPct: 5, sBtc: 70 }).newBorrowAllowed).toBe(false);
   });
+  it('LTV over target (below trigger) → never "drž", exactly 2 exact options', () => {
+    // WBTC t=28.6 %: C=1, P=100000, D=35000 → LTV 35 %
+    const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 35000, priceUsd: 100000, borrowApyPct: 5, sBtc: 30, depositQty: 0.01 });
+    expect(b.action).toBe('ADD_COLLATERAL_OR_REPAY');
+    expect(b.headlineSk).toBe('LTV nad cieľom — bez Boostu');
+    expect(b.commandSk).not.toMatch(/drž|Boost/);
+    expect(b.overTrigger).toBe(false);
+    expect(b.options).toHaveLength(2);
+    // X = D/(t·P) − C = 35000/28600 − 1 = 0.22378 → 0.2238 BTC
+    expect(b.options[0].labelSk).toBe('Doplň kolaterál: 0.2238 WBTC ($22377.63)');
+    expect(b.options[0].copyValue).toBe('0.2238');
+    // Z = D − t·C·P = 35000 − 28600 = 6400
+    expect(b.options[1].labelSk).toBe('alebo splať dlh: $6400.00 USDC');
+    expect(b.options[1].copyValue).toBe('6400.00');
+    const fix = toTargetFix(1, 35000, 100000, 28.6);
+    expect(35000 / ((1 + fix.addQty) * 100000)).toBeCloseTo(0.286, 6);
+    expect((35000 - fix.repayUsd) / 100000).toBeCloseTo(0.286, 6);
+  });
+  it('loop borrow formula B = (t·V − D)/(1 − t) lands exactly on target LTV', () => {
+    for (const [key, t] of [['WBTC', 28.6], ['wstETH', 23.1], ['JitoSOL', 16.7]] as const) {
+      const B = loopBorrowToTargetUsd(10000, 500, t);
+      expect((500 + B) / (10000 + B)).toBeCloseTo(t / 100, 9);
+      const b = evaluateLeverageBox(key, { collateralQty: 50, debtUsd: 500, priceUsd: 200, borrowApyPct: 5, sBtc: 30 });
+      expect(b.action).toBe('BOOST');
+      expect(b.options[0].copyValue).toBe((Math.ceil(B * 100) / 100).toFixed(2));
+    }
+    expect(evaluateLeverageBox('wstETH', { collateralQty: 1, debtUsd: 0, priceUsd: 3000, borrowApyPct: 5, sBtc: 30 }).headlineSk).toMatch(/^Boost na 1\.30×/);
+    expect(evaluateLeverageBox('JitoSOL', { collateralQty: 1, debtUsd: 0, priceUsd: 200, borrowApyPct: 5, sBtc: 30 }).headlineSk).toMatch(/^Boost na 1\.20×/);
+  });
+  it('LTV exactly at target → HOLD (drž)', () => {
+    const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 28600, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 });
+    expect(b.action).toBe('HOLD');
+    expect(b.headlineSk).toMatch(/drž/);
+  });
+  it('LTV over trigger → red + still 2 options', () => {
+    const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 60000, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 });
+    expect(b.overTrigger).toBe(true);
+    expect(b.options).toHaveLength(2);
+    expect(b.headlineSk).toMatch(/bez Boostu/);
+  });
+  it('empty position + token held → first deposit 33 % of holding', () => {
+    const b = evaluateLeverageBox('JitoSOL', { collateralQty: 0, debtUsd: 0, priceUsd: 200, borrowApyPct: 5, sBtc: 30, heldQty: 3 });
+    expect(b.action).toBe('FIRST_DEPOSIT');
+    expect(b.options[0].copyValue).toBe('0.9900');
+    expect(b.options[0].labelSk).toBe('Vlož kolaterál: 0.9900 SOL ($198.00)');
+    expect(evaluateLeverageBox('JitoSOL', { collateralQty: 0, debtUsd: 0, priceUsd: 200, borrowApyPct: 5, sBtc: 30 }).action).toBe('NO_POSITION');
+    expect(evaluateLeverageBox('JitoSOL', { collateralQty: 0, debtUsd: 0, priceUsd: null, borrowApyPct: 5, sBtc: 30 }).action).toBe('NO_DATA');
+  });
+  it('brake without debt → HOLD, borrowing off', () => {
+    const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 0, priceUsd: 100000, borrowApyPct: 12, sBtc: 30 });
+    expect(b.action).toBe('HOLD');
+    expect(b.options).toHaveLength(0);
+  });
   it('liquidation proximity alert within 15 %', () => {
     const b = evaluateLeverageBox('WBTC', { collateralQty: 1, debtUsd: 70000, priceUsd: 100000, borrowApyPct: 5, sBtc: 30 });
     expect(b.nearLiquidation).toBe(true);
+  });
+});
+
+describe('MSTR mNAV last-known fallback', () => {
+  it('persists live >0 value and falls back when 0/null', () => {
+    const live = applyMnavFallback({ mstr_mnav: 1.12 as number | null }, null, 1000);
+    expect(live.isLastKnown).toBe(false);
+    expect(live.next?.value).toBe(1.12);
+    const closed = applyMnavFallback({ mstr_mnav: 0 as number | null }, live.next, 2000);
+    expect(closed.market.mstr_mnav).toBe(1.12);
+    expect(closed.isLastKnown).toBe(true);
+    expect(formatMnav(closed.market.mstr_mnav, true)).toBe('1.12× (posl. známa)');
+    expect(formatMnav(0, false)).toBe('—');
+    expect(formatMnav(null, false)).toBe('—');
   });
 });
 
@@ -238,5 +307,16 @@ describe('Phase 1 fixes — MSTRx 15 % carve + Kamino borrow APY', () => {
     const base = { collateralQty: 10, debtUsd: 200, priceUsd: 150, sBtc: 40, depositQty: 1 };
     expect(evaluateLeverageBox('JitoSOL', { ...base, borrowApyPct: 11.2 }).newBorrowAllowed).toBe(false);
     expect(evaluateLeverageBox('JitoSOL', { ...base, borrowApyPct: 5.3 }).newBorrowAllowed).toBe(true);
+  });
+});
+
+describe('Phase 4 — single bear-ammo pace', () => {
+  it('thermometer sentence and badges read the same computed pace', async () => {
+    const { syncAmmoPaceText, formatAmmoPace } = await import('@/lib/vaultEngine');
+    const drip = { direction: 'DRIP_IN', ratePct: 12 };
+    expect(syncAmmoPaceText('… čerpaj +8 % z Bear-munície do WBTC …', drip)).toBe('… čerpaj +12.0 % z Bear-munície do WBTC …');
+    expect(syncAmmoPaceText('… prítok +2.5 % týždenne z Bear-munície do WBTC.', { direction: 'DRIP_IN', ratePct: 3.04 })).toContain('+3.0 % týždenne');
+    expect(syncAmmoPaceText('+8 % z Bear-munície', { direction: 'HOLD', ratePct: 0 })).toBe('+8 % z Bear-munície');
+    expect('AKCELERÁTOR +12 %'.replace(/\+\d+(?:[.,]\d+)?\s?%/, formatAmmoPace(12))).toBe('AKCELERÁTOR +12.0 %');
   });
 });

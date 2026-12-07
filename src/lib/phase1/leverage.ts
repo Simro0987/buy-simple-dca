@@ -37,9 +37,18 @@ export interface LeveragePositionInput {
   sBtc: number;
   /** quantity of the asset the user is about to add this week (optional) */
   depositQty?: number;
+  /** quantity of the token held in the portfolio (for the first 33 % collateral deposit) */
+  heldQty?: number;
 }
 
-export type LeverageAction = 'BOOST' | 'HOLD' | 'ADD_COLLATERAL_OR_REPAY' | 'UNWIND' | 'NO_POSITION' | 'NO_DATA';
+export type LeverageAction = 'BOOST' | 'HOLD' | 'ADD_COLLATERAL_OR_REPAY' | 'UNWIND' | 'FIRST_DEPOSIT' | 'NO_POSITION' | 'NO_DATA';
+
+/** One concrete action with its own copy button (amount only — advisory, nothing executes). */
+export interface LeverageOption {
+  labelSk: string;
+  copyValue: string;
+  copyLabelSk: string;
+}
 
 export interface LeverageBox {
   spec: LeverageAssetSpec;
@@ -52,7 +61,35 @@ export interface LeverageBox {
   newBorrowAllowed: boolean;
   brakeReasonSk: string | null;
   unwindStepsUsd: number[];
+  /** short status line, e.g. "LTV nad cieľom — bez Boostu" */
+  headlineSk: string;
+  options: LeverageOption[];
+  /** LTV above the Auto-Repay / manual alert trigger (red) */
+  overTrigger: boolean;
 }
+
+export const FIRST_DEPOSIT_SHARE = 0.33;
+
+/**
+ * Leverage-loop borrow to reach target LTV t when the borrowed USDC is swapped into more collateral:
+ *   (D + B) / (V + B) = t   →   B = (t·V − D) / (1 − t)
+ * V = collateral value (incl. this week's deposit), D = current debt. (Swap fees/slippage ignored.)
+ */
+export function loopBorrowToTargetUsd(collateralUsd: number, debtUsd: number, targetLtvPct: number): number {
+  const t = targetLtvPct / 100;
+  if (t <= 0 || t >= 1) return 0;
+  return Math.max(0, (t * collateralUsd - debtUsd) / (1 - t));
+}
+
+/** LTV above target → exact collateral top-up X (units) or repay Z (USDC) to land exactly on target.
+ *   D / ((C + X)·P) = t → X = D / (t·P) − C        (D − Z) / (C·P) = t → Z = D − t·C·P */
+export function toTargetFix(collateralQty: number, debtUsd: number, priceUsd: number, targetLtvPct: number): { addQty: number; addUsd: number; repayUsd: number } {
+  const t = targetLtvPct / 100;
+  const addQty = Math.max(0, debtUsd / (t * priceUsd) - collateralQty);
+  return { addQty, addUsd: addQty * priceUsd, repayUsd: Math.max(0, debtUsd - t * collateralQty * priceUsd) };
+}
+
+const usd2 = (n: number) => (Math.ceil(n * 100) / 100).toFixed(2);
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -90,59 +127,71 @@ export function evaluateLeverageBox(key: LeverageAssetKey, i: LeveragePositionIn
       ? `S_BTC ${i.sBtc.toFixed(1)} > 65`
       : null;
   const newBorrowAllowed = brakeReasonSk === null;
-  const base = { spec, ltvPct: ltv, liqPriceUsd: liq, distanceToLiqPct, nearLiquidation, newBorrowAllowed, brakeReasonSk };
   const label = key === 'JitoSOL' ? 'Kamino (JitoSOL)' : `DeFi Saver (${key})`;
+  const unit = key === 'JitoSOL' ? 'SOL' : key;
+  const overTrigger = ltv !== null && ltv > spec.repayTriggerLtvPct;
+  const base = { spec, ltvPct: ltv, liqPriceUsd: liq, distanceToLiqPct, nearLiquidation, newBorrowAllowed, brakeReasonSk, overTrigger };
+  const box = (action: LeverageAction, headlineSk: string, commandSk: string, options: LeverageOption[] = [], unwindStepsUsd: number[] = []): LeverageBox => ({
+    ...base,
+    action,
+    headlineSk,
+    commandSk,
+    options,
+    unwindStepsUsd,
+  });
 
-  if (!price) {
-    return { ...base, action: 'NO_DATA', commandSk: `${label}: čakám na živú cenu.`, unwindStepsUsd: [] };
+  if (!price) return box('NO_DATA', 'Čakám na živú cenu', `${label}: čakám na živú cenu.`);
+
+  // 1) LTV above target → never "drž"; no Boost; exactly two ways back to target
+  if (ltv !== null && ltv > spec.targetLtvPct) {
+    const fix = toTargetFix(i.collateralQty, i.debtUsd, price, spec.targetLtvPct);
+    const qty = fmtQty(Math.ceil(fix.addQty * 1e4) / 1e4);
+    const ltvTxt = Number.isFinite(ltv) ? `${ltv.toFixed(1)} %` : 'dlh bez kolaterálu';
+    const headline = overTrigger
+      ? `LTV ${ltvTxt} nad ${spec.manualAlert ? 'alertom' : 'Auto-Repay'} ${spec.repayTriggerLtvPct} % — bez Boostu`
+      : 'LTV nad cieľom — bez Boostu';
+    const options: LeverageOption[] = [
+      { labelSk: `Doplň kolaterál: ${qty} ${unit} ($${usd2(fix.addUsd)})`, copyValue: qty, copyLabelSk: 'Kopírovať sumu' },
+      { labelSk: `alebo splať dlh: $${usd2(fix.repayUsd)} USDC`, copyValue: usd2(fix.repayUsd), copyLabelSk: 'Kopírovať USDC' },
+    ];
+    return box(
+      'ADD_COLLATERAL_OR_REPAY',
+      headline,
+      `${label}: LTV ${ltvTxt} > cieľ ${spec.targetLtvPct} % → doplň ${qty} ${unit} alebo splať $${usd2(fix.repayUsd)} USDC`,
+      options,
+      !newBorrowAllowed && i.debtUsd > 0 ? unwindLadder(i.debtUsd) : [],
+    );
   }
-  const limit = spec.repayTriggerLtvPct;
-  if (ltv !== null && ltv > limit) {
-    const repayTo = spec.repayToLtvPct ?? spec.targetLtvPct;
-    const repayUsd = r2(Math.max(0, i.debtUsd - (repayTo / 100) * i.collateralQty * price));
-    const addQty = (repayTo > 0 ? i.debtUsd / (repayTo / 100) / price : 0) - i.collateralQty;
-    return {
-      ...base,
-      action: 'ADD_COLLATERAL_OR_REPAY',
-      commandSk: `${label}: LTV ${ltv.toFixed(1)} % > ${limit} % → Splať $${repayUsd.toFixed(2)} USDC alebo vlož ${fmtQty(addQty)} ${key}`,
-      unwindStepsUsd: [],
-    };
-  }
+  // 2) brake with open debt → unwind ladder
   if (!newBorrowAllowed && i.debtUsd > 0) {
     const steps = unwindLadder(i.debtUsd);
-    return {
-      ...base,
-      action: 'UNWIND',
-      commandSk: `${label}: ${brakeReasonSk} → Unwind krok 1: splať $${steps[0].toFixed(2)} USDC (33 % → 33 % → 100 %)`,
-      unwindStepsUsd: steps,
-    };
+    return box('UNWIND', `Brzda: ${brakeReasonSk}`, `${label}: ${brakeReasonSk} → Unwind krok 1: splať $${steps[0].toFixed(2)} USDC (33 % → 33 % → 100 %)`, [
+      { labelSk: `Unwind krok 1: splať $${steps[0].toFixed(2)} USDC`, copyValue: steps[0].toFixed(2), copyLabelSk: 'Kopírovať USDC' },
+    ], steps);
   }
+  // 3) empty position
   const dep = Math.max(0, i.depositQty ?? 0);
-  const totalCollQty = i.collateralQty + dep;
-  if (totalCollQty <= 0) {
-    return { ...base, action: 'NO_POSITION', commandSk: `${label}: žiadna pozícia — zapíš kolaterál.`, unwindStepsUsd: [] };
+  if (i.collateralQty <= 0 && i.debtUsd <= 0) {
+    const held = Math.max(0, i.heldQty ?? 0);
+    if (held > 0) {
+      const q = Math.floor(held * FIRST_DEPOSIT_SHARE * 1e4) / 1e4;
+      const qs = fmtQty(q);
+      return box('FIRST_DEPOSIT', 'Prázdna pozícia — prvý vklad 33 %', `${label}: prvý vklad kolaterálu ${qs} ${unit} ($${usd2(q * price)}) = 33 % z držby`, [
+        { labelSk: `Vlož kolaterál: ${qs} ${unit} ($${usd2(q * price)})`, copyValue: qs, copyLabelSk: 'Kopírovať sumu' },
+      ]);
+    }
+    if (dep <= 0) return box('NO_POSITION', 'Žiadna pozícia', `${label}: žiadna pozícia — zapíš kolaterál.`);
   }
-  if (!newBorrowAllowed) {
-    return { ...base, action: 'HOLD', commandSk: `${label}: ${brakeReasonSk} → nové požičiavanie vypnuté, drž 1.0×`, unwindStepsUsd: [] };
-  }
-  const targetDebt = (spec.targetLtvPct / 100) * totalCollQty * price;
-  const extraBorrow = r2(Math.max(0, targetDebt - i.debtUsd));
-  if (extraBorrow < 25) {
-    return {
-      ...base,
-      action: 'HOLD',
-      commandSk: `${label}: páka v cieli (LTV ${(ltv ?? 0).toFixed(1)} % / ${spec.targetLtvPct} %) — drž`,
-      unwindStepsUsd: [],
-    };
-  }
-  return {
-    ...base,
-    action: 'BOOST',
-    commandSk: dep > 0
-      ? `${label}: Vlož ${fmtQty(dep)} ${key} + Boost ${spec.maxLeverage.toFixed(1)}× (požičaj $${extraBorrow.toFixed(2)} USDC, cieľ LTV ${spec.targetLtvPct} %)`
-      : `${label}: Boost ${spec.maxLeverage.toFixed(1)}× (požičaj $${extraBorrow.toFixed(2)} USDC, cieľ LTV ${spec.targetLtvPct} %)`,
-    unwindStepsUsd: [],
-  };
+  // 4) brake without debt → no new borrowing
+  if (!newBorrowAllowed) return box('HOLD', `Brzda: ${brakeReasonSk}`, `${label}: ${brakeReasonSk} → nové požičiavanie vypnuté, drž 1.0×`);
+  // 5) LTV ≤ target → loop borrow to exactly the target LTV
+  const borrow = loopBorrowToTargetUsd((i.collateralQty + dep) * price, i.debtUsd, spec.targetLtvPct);
+  const lev = spec.maxLeverage.toFixed(2);
+  if (borrow < 1) return box('HOLD', `Páka v cieli (LTV ${(ltv ?? 0).toFixed(1)} % / ${spec.targetLtvPct} %) — drž`, `${label}: páka v cieli — drž`);
+  const depTxt = dep > 0 ? `Vlož ${fmtQty(dep)} ${unit} + ` : '';
+  return box('BOOST', `Boost na ${lev}×: požičaj $${usd2(borrow)} USDC`, `${label}: ${depTxt}Boost na ${lev}× — požičaj $${usd2(borrow)} USDC a vymeň za ${unit} (cieľ LTV ${spec.targetLtvPct} %)`, [
+    { labelSk: `${depTxt}Boost na ${lev}×: požičaj $${usd2(borrow)} USDC`, copyValue: usd2(borrow), copyLabelSk: 'Kopírovať USDC' },
+  ]);
 }
 
 function fmtQty(q: number): string {

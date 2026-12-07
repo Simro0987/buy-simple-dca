@@ -30,6 +30,7 @@ export function usePhase1(a: Advisor) {
     const px = (sym: 'wstETH' | 'SOL') => assets?.[sym]?.price_usd ?? null;
     const apy = a.leverage.aaveUsdcBorrowApy ?? null;
     const sBtc = a.cycle.sBtc;
+    const heldQty = (sym: 'BTC' | 'wstETH' | 'SOL') => a.portfolio.dcaBySymbol?.[sym]?.quantity ?? 0;
     const pos = (k: LeverageAssetKey) => a.leveragePositions[k] ?? { collateralQty: 0, debtUsd: 0 };
     const boxes: Record<LeverageAssetKey, LeverageBox> = {
       WBTC: evaluateLeverageBox('WBTC', {
@@ -39,6 +40,7 @@ export function usePhase1(a: Advisor) {
         borrowApyPct: apy,
         sBtc,
         depositQty: btcPx ? (orderUsd('BTC') * DEFI_SHARE) / btcPx : 0,
+        heldQty: heldQty('BTC') + (a.systemState.cold_storage_btc ?? 0),
       }),
       wstETH: evaluateLeverageBox('wstETH', {
         ...pos('wstETH'),
@@ -46,6 +48,7 @@ export function usePhase1(a: Advisor) {
         borrowApyPct: apy,
         sBtc,
         depositQty: px('wstETH') ? orderUsd('wstETH') / px('wstETH')! : 0,
+        heldQty: heldQty('wstETH'),
       }),
       // Kamino USDC borrow APY live from DefiLlama (last-known fallback); price = SOL (qty entered in SOL)
       JitoSOL: evaluateLeverageBox('JitoSOL', {
@@ -54,10 +57,11 @@ export function usePhase1(a: Advisor) {
         borrowApyPct: kaminoBorrow?.borrowApyPct ?? null,
         sBtc,
         depositQty: px('SOL') ? orderUsd('SOL') / px('SOL')! : 0,
+        heldQty: heldQty('SOL'),
       }),
     };
     return boxes;
-  }, [a.execution.orders, assets, a.leverage.aaveUsdcBorrowApy, a.cycle.sBtc, a.leveragePositions, a.systemState.defi_collateral_wbtc, a.systemState.defi_debt_usdc, btcPx, kaminoBorrow]);
+  }, [a.execution.orders, assets, a.leverage.aaveUsdcBorrowApy, a.cycle.sBtc, a.leveragePositions, a.systemState.defi_collateral_wbtc, a.systemState.defi_debt_usdc, a.systemState.cold_storage_btc, a.portfolio.dcaBySymbol, btcPx, kaminoBorrow]);
 
   const nearLiq = Object.values(leverageBoxes).filter((b) => b.nearLiquidation);
   const borrowBrake = Object.values(leverageBoxes).some((b) => !b.newBorrowAllowed);
