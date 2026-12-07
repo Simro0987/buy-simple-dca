@@ -1,6 +1,6 @@
 import { ArrowRightLeft, PackagePlus } from 'lucide-react';
 import { toast } from 'sonner';
-import { USDC, getNetwork } from '@/engines/curatorEngine';
+import { ASSET_ROUTE_TOKENS, USDC, getNetwork, type NetworkId } from '@/engines/curatorEngine';
 import { fmtPct, fmtUsd } from '@/lib/phase1/format';
 import { RoutesPanel } from './RoutesPanel';
 import type { usePhase2 } from './usePhase2';
@@ -39,34 +39,44 @@ export function RemovalPanel({ p2 }: { p2: ReturnType<typeof usePhase2> }) {
             <ArrowRightLeft className="w-3.5 h-3.5 text-amber-300" /> Návrhy na odobratie / presun
           </h2>
           {p2.removalSuggestions.map((s) => {
-            const p = p2.positions.find((x) => x.id === s.id)!;
+            const p = p2.positions.find((x) => x.id === s.id);
+            const core = s.kind === 'CORE_ALT' ? ASSET_ROUTE_TOKENS[s.symbol] : undefined;
+            const network: NetworkId | undefined = p?.network ?? core?.network;
+            const sellAddr = p?.address ?? (core && core.network !== 'HYPERLIQUID' ? core.address : null);
+            const held = s.kind === 'CORE_ALT' ? p2.heldAltValue(s.symbol) : p ? { qty: p.quantity, usd: p.quantity * p.lastPriceUsd } : null;
             const confirmed = p2.confirmations.some((c) => c.id === s.id);
-            const usdc = USDC[p.network];
+            const usdc = network ? USDC[network] : undefined;
             return (
               <div key={s.id} className="rounded-xl bg-[#111620] border border-amber-500/25 p-2.5 space-y-1.5">
                 <p className="text-xs text-white font-semibold">
                   {s.symbol} → {s.targetSk}
                 </p>
                 <p className="text-[10px] text-zinc-400 break-words">
-                  {s.reasonSk} · {getNetwork(p.network)?.labelSk} · PnL {s.pnlPct === null ? '—' : fmtPct(s.pnlPct, 1, true)}
-                  {s.realizesLoss ? ' · realizuje stratu' : ''}
+                  {s.reasonSk} · {network ? getNetwork(network)?.labelSk : '—'} · PnL {s.pnlPct === null ? '—' : fmtPct(s.pnlPct, 1, true)}
                 </p>
-                {p.address && usdc && (
+                {s.realizesLoss && (
+                  <p data-testid="loss-warning" className="text-[10px] rounded-lg px-2 py-1 bg-rose-500/10 border border-rose-500/30 text-rose-200">
+                    Pozor: presun teraz realizuje stratu {s.pnlPct === null ? '' : fmtPct(s.pnlPct, 1, true)} — iba po tvojom potvrdení.
+                  </p>
+                )}
+                {network && sellAddr && usdc && held && held.qty > 0 && (
                   <RoutesPanel
                     labelSk={`Trasa ${s.symbol} → USDC → ${s.targetSk}`}
-                    target={{ network: p.network, outAddress: usdc.address, outDecimals: usdc.decimals, sell: { address: p.address, units: p.quantity, symbol: p.symbol } }}
-                    inUsd={p.quantity * p.lastPriceUsd}
+                    target={{ network, outAddress: usdc.address, outDecimals: usdc.decimals, sell: { address: sellAddr, decimals: core?.decimals, units: held.qty, symbol: s.symbol } }}
+                    inUsd={held.usd}
                     usedNetworks={p2.usedNetworks}
                   />
                 )}
                 {confirmed ? (
-                  <p className="text-[10px] text-amber-200">Potvrdené · odoberie sa až keď Auto-Sync uvidí zostatok &lt; $1.</p>
+                  <p className="text-[10px] text-amber-200">
+                    {s.kind === 'CORE_ALT' ? 'Potvrdené a zapísané v Denníku · presun urobíš sám v peňaženke.' : 'Potvrdené · odoberie sa až keď Auto-Sync uvidí zostatok < $1.'}
+                  </p>
                 ) : (
                   <button
                     type="button"
                     data-testid="confirm-removal"
                     onClick={async () => {
-                      if (!window.confirm(`Potvrdiť presun ${s.symbol} → ${s.targetSk}? Nič sa neodošle — presun urobíš sám v peňaženke.`)) return;
+                      if (!window.confirm(`Potvrdiť presun ${s.symbol} → ${s.targetSk}?${s.realizesLoss ? ' POZOR: realizuje stratu.' : ''} Nič sa neodošle — presun urobíš sám v peňaženke.`)) return;
                       await p2.confirmRemoval(s.id);
                       toast.success(`${s.symbol}: presun potvrdený a zapísaný do Denníka`);
                     }}

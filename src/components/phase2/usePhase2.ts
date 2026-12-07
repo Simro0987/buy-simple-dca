@@ -9,6 +9,7 @@ import {
   planPromotions,
   reconcileWatchlist,
   suggestRemovals,
+  suggestHeldAltcoinRemovals,
   valueCandidate,
   MIN_SCORE,
   SLOT_HARD_CAP,
@@ -18,6 +19,7 @@ import {
   type RemovalConfirmation,
   type WatchItem,
 } from '@/engines/discoveryEngine';
+import { fetchVsBtc90d, type RelPerf } from '@/engines/btcRelative';
 import { fetchCryptoCandidates, fetchSecurity, fetchTradFiCandidates, resolveCryptoContract } from '@/engines/discoverySources';
 import type { NetworkId } from '@/engines/curatorEngine';
 import type { Advisor, usePhase1 } from '@/components/phase1/usePhase1';
@@ -47,7 +49,20 @@ function write(k: string, v: unknown) {
 }
 
 const NET_MAP: Record<string, NetworkId> = { ARBITRUM: 'ARBITRUM', SOLANA: 'SOLANA', HYPEREVM: 'HYPERLIQUID', ETHEREUM: 'ETHEREUM' };
-const MAX_SECURITY_CHECKS = 10;
+const MAX_SECURITY_CHECKS = 14;
+
+/** Base advisor altcoins → Binance base asset + CoinGecko id (identifiers for the 90D TOKEN/BTC lookup). */
+const CORE_ALT_IDS: Record<string, { binance: string | null; gecko: string }> = {
+  wstETH: { binance: 'ETH', gecko: 'wrapped-steth' },
+  SOL: { binance: 'SOL', gecko: 'solana' },
+  AAVE: { binance: 'AAVE', gecko: 'aave' },
+  LINK: { binance: 'LINK', gecko: 'chainlink' },
+  HYPE: { binance: null, gecko: 'hyperliquid' },
+  PENDLE: { binance: 'PENDLE', gecko: 'pendle' },
+  RENDER: { binance: 'RENDER', gecko: 'render-token' },
+  UNI: { binance: 'UNI', gecko: 'uniswap' },
+  NEAR: { binance: 'NEAR', gecko: 'near' },
+};
 
 export interface RealizedRemoval {
   symbol: string;
@@ -210,22 +225,77 @@ export function usePhase2(a: Advisor, p1: ReturnType<typeof usePhase1>) {
   }, [watch, positions.length, a.portfolio, a.scoring.capsPct, a.execution.savedToReserveUsd, a.vault.bearAmmoUsd, p1.gate.open, weeklyInput]);
 
   // Removal suggestions
+  // 90D TOKEN/BTC for held altcoins (base advisor SATELLITE/HIGH_BETA + Auto-Sync positions)
+  const heldAlts = useMemo(
+    () => a.portfolio.dcaHoldings.filter((h) => (h.asset.category === 'SATELLITE' || h.asset.category === 'HIGH_BETA') && h.valueUsd >= 1),
+    [a.portfolio.dcaHoldings],
+  );
+  const relKey = [...heldAlts.map((h) => h.asset.symbol), ...positions.map((p) => p.symbol)].join(',');
+  const rel = useQuery({
+    queryKey: ['phase3-vs-btc-90d', relKey],
+    enabled: relKey.length > 0,
+    staleTime: 6 * 60 * 60 * 1000,
+    retry: 0,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      const out: Record<string, RelPerf> = {};
+      const jobs: Array<[string, string | null, string | null]> = [
+        ...heldAlts.map((h) => [h.asset.symbol, CORE_ALT_IDS[h.asset.symbol]?.binance ?? null, CORE_ALT_IDS[h.asset.symbol]?.gecko ?? null] as [string, string | null, string | null]),
+        ...positions.map((p) => [p.symbol, p.symbol.toUpperCase(), p.geckoId ?? null] as [string, string | null, string | null]),
+      ];
+      for (const [sym, bin, gecko] of jobs) {
+        const r = await fetchVsBtc90d(sym, bin, gecko);
+        if (r) out[sym] = r;
+      }
+      return out;
+    },
+  });
+  const vsBtc = useMemo<Record<string, RelPerf>>(() => rel.data ?? {}, [rel.data]);
+
   const removalSuggestions = useMemo(() => {
     const health = new Map<string, PositionHealth>();
     for (const p of positions) {
       const e = evaluated.find((x) => x.c.id === p.id || (p.address && x.c.address?.toLowerCase() === p.address.toLowerCase()) || x.c.symbol === p.symbol);
-      health.set(p.id, { id: p.id, scoreNow: e ? e.v.score : null, security: e?.sec.status ?? 'UNKNOWN', securityFlags: e?.sec.flags ?? [], vsBtc90dPct: null });
+      health.set(p.id, { id: p.id, scoreNow: e ? e.v.score : null, security: e?.sec.status ?? 'UNKNOWN', securityFlags: e?.sec.flags ?? [], vsBtc90dPct: vsBtc[p.symbol]?.vsBtc90dPct ?? null });
     }
     const waiting = promotions.filter((pr) => pr.status === 'NO_SLOT').map((pr) => watch.find((w) => w.id === pr.id)?.score ?? 0);
     const activePositions = a.portfolio.dcaHoldings.filter((h) => h.valueUsd >= 1).length + positions.length;
-    return suggestRemovals(positions, health, waiting.length ? Math.max(...waiting) : null, activePositions >= SLOT_HARD_CAP);
-  }, [positions, evaluated, promotions, watch, a.portfolio.dcaHoldings]);
+    const discovery = suggestRemovals(positions, health, waiting.length ? Math.max(...waiting) : null, activePositions >= SLOT_HARD_CAP);
+    const core = suggestHeldAltcoinRemovals(
+      heldAlts.map((h) => {
+        const e = evaluated.find((x) => x.c.symbol === h.asset.symbol.toUpperCase());
+        return {
+          symbol: h.asset.symbol,
+          valueUsd: h.valueUsd,
+          pnlPct: h.pnlUsdPct,
+          vsBtc90dPct: vsBtc[h.asset.symbol]?.vsBtc90dPct ?? null,
+          score: e ? e.v.score : null,
+          weakFundamentals: a.scoring.bySymbol[h.asset.symbol]?.valueTrapStatus !== undefined && a.scoring.bySymbol[h.asset.symbol]?.valueTrapStatus !== 'NONE',
+        };
+      }),
+    );
+    return [...discovery, ...core];
+  }, [positions, evaluated, promotions, watch, a.portfolio.dcaHoldings, heldAlts, vsBtc, a.scoring.bySymbol]);
 
   const confirmRemoval = useCallback(
     async (id: string) => {
-      const p = positions.find((x) => x.id === id);
       const s = removalSuggestions.find((x) => x.id === id);
-      if (!p || !s) return;
+      if (!s) return;
+      if (s.kind === 'CORE_ALT') {
+        const h = heldAlts.find((x) => `core:${x.asset.symbol}` === id);
+        const next = [...confirmations.filter((x) => x.id !== id), { id, confirmedAt: new Date().toISOString(), exitPriceUsd: h?.priceUsd ?? 0, quantity: h?.quantity ?? 0 }];
+        setConfirmations(next);
+        write(LS.confirmations, next);
+        await a.appendJournalEvent({
+          tx_type: 'REMOVAL_CONFIRMED',
+          asset_symbol: s.symbol as AdvisorSymbol,
+          total_usd: h?.valueUsd ?? 0,
+          note: `Potvrdený presun ${s.symbol} → ${s.targetSk} (${s.reasonSk})${s.realizesLoss ? ' · realizuje stratu' : ''}. Presun urobíš sám v peňaženke.`,
+        });
+        return;
+      }
+      const p = positions.find((x) => x.id === id);
+      if (!p) return;
       const c: RemovalConfirmation = { id, confirmedAt: new Date().toISOString(), exitPriceUsd: p.lastPriceUsd, quantity: p.quantity };
       const next = [...confirmations.filter((x) => x.id !== id), c];
       setConfirmations(next);
@@ -237,7 +307,7 @@ export function usePhase2(a: Advisor, p1: ReturnType<typeof usePhase1>) {
         note: `Potvrdený presun ${p.symbol} → ${s.targetSk} (${s.reasonSk}). Odobratie až keď Auto-Sync uvidí zostatok < $1.`,
       });
     },
-    [positions, removalSuggestions, confirmations, a],
+    [positions, removalSuggestions, confirmations, a, heldAlts],
   );
 
   const realizedRemovedUsd = useMemo(() => Math.round(realized.reduce((s, r) => s + r.pnlUsd, 0) * 100) / 100, [realized]);
@@ -256,6 +326,11 @@ export function usePhase2(a: Advisor, p1: ReturnType<typeof usePhase1>) {
     scanning: q.isFetching,
     scannedAt: q.dataUpdatedAt || null,
     rescan: () => void q.refetch(),
+    vsBtc,
+    heldAltValue: (symbol: string) => {
+      const h = heldAlts.find((x) => x.asset.symbol === symbol);
+      return h ? { qty: h.quantity, usd: h.valueUsd } : null;
+    },
     lastKnown: false,
   };
 }
