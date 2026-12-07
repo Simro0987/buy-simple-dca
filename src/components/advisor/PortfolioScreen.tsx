@@ -60,6 +60,8 @@ import { formatBtc, formatPct, formatPriceUsd, formatUsd } from '@/components/ad
 import { CopyPill, formatDotDecimal, NetworkBadge } from '@/components/advisor/TerminalPrimitives';
 
 interface Props {
+  /** Phase 5: totals, allocation chart and positions live in UnifiedPortfolioPanel — hide the duplicates here */
+  unified?: boolean;
   market: MarketCache | null;
   cycle: CycleEvaluationResult;
   portfolio: PortfolioAndRotationResult;
@@ -143,6 +145,7 @@ export function PortfolioScreen({
   onOpenStakingModal,
   onConfirmColdStorageMove,
   onRecordRotation,
+  unified = false,
 }: Props) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [timeframe, setTimeframe] = useState<ChartTimeframe>('ALL');
@@ -344,7 +347,7 @@ export function PortfolioScreen({
         {/* LEFT (8 COLS): 4-METRIC PnL KPI GRID + ACTION BAR */}
         <section
           data-testid="portfolio-pnl-header"
-          className="lg:col-span-8 obsidian-card relative overflow-hidden p-4 sm:p-5 space-y-4"
+          className={`${unified ? 'lg:col-span-12' : 'lg:col-span-8'} obsidian-card relative overflow-hidden p-4 sm:p-5 space-y-4`}
         >
           <div
             aria-hidden="true"
@@ -367,6 +370,7 @@ export function PortfolioScreen({
             </div>
           </div>
 
+          {!unified && (<>
           {/* 2x2 PnL KPI Grid */}
           <div className="relative grid grid-cols-2 gap-2.5">
             <div data-testid="kpi-hodnota" className="obsidian-tile p-3.5 space-y-1">
@@ -419,6 +423,8 @@ export function PortfolioScreen({
             </div>
           </div>
 
+          </>)}
+
           {/* Action Bar */}
           <div className="relative grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
@@ -465,6 +471,7 @@ export function PortfolioScreen({
           </div>
         </section>
 
+        {!unified && (<>
         {/* RIGHT (4 COLS): BASKET DONUT CHART (GRAF ROZLOŽENIA) */}
         <section
           data-testid="basket-donut-card"
@@ -535,6 +542,7 @@ export function PortfolioScreen({
             ))}
           </div>
         </section>
+        </>)}
       </div>
 
       {/* BENTO ROW 2: VÝVOJ PORTFÓLIA & BENCHMARKY (FULL WIDTH) */}
@@ -911,7 +919,9 @@ export function PortfolioScreen({
       )}
 
       {/* CLEAN HOLDINGS LIST WITH REAL OFFICIAL TOKEN LOGOS */}
+      {(!unified || discoveredWalletTokens.length > 0) && (
       <section data-testid="portfolio-holdings-list" className="obsidian-card p-4 sm:p-5 space-y-3.5">
+        {!unified && (<>
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2 className="text-sm font-medium text-zinc-200 flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-emerald-400" />
@@ -979,6 +989,8 @@ export function PortfolioScreen({
             );
           })}
         </div>
+
+        </>)}
 
         {/* AUTO-DISCOVERED WALLET TOKENS (>= $1.00, MARKED 'Z peňaženky') */}
         {discoveredWalletTokens.length > 0 && (
@@ -1130,6 +1142,7 @@ export function PortfolioScreen({
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }
