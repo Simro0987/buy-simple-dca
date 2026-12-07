@@ -54,7 +54,7 @@ export function WatchlistPanel({ p2 }: { p2: ReturnType<typeof usePhase2> }) {
                   <p className="text-[11px] text-zinc-300 data-value shrink-0">Skóre {w.score}</p>
                 </div>
                 <p className="text-[10px] text-zinc-400 break-words">
-                  {w.roleSk} · cena {fmtPx(w.priceUsd)} · vstup {fmtPx(w.entryPriceUsd)} · {w.stage === 'NEAR_ENTRY' ? 'v zóne' : `+${fmtPct(w.distanceToEntryPct, 1)} nad vstupom`}
+                  {w.roleSk} · cena {fmtPx(w.priceUsd)} · kupuj pod {fmtPx(w.entryPriceUsd)} · {w.stage === 'NEAR_ENTRY' ? 'v zóne' : `+${fmtPct(w.distanceToEntryPct, 1)} nad limitom`}
                 </p>
                 <p className="text-[10px] text-zinc-500 break-words">
                   {w.noteSk} · MoS {fmtPct(w.marginOfSafetyPct, 1, true)} · {w.security.source} ✓

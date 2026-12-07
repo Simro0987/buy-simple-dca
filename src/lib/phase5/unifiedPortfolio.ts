@@ -5,7 +5,9 @@
 import type { AssetCategory } from '@/lib/advisorAssets';
 
 export type UnifiedClass = 'CORE_BTC' | 'CRYPTO_ALT' | 'STOCKS_ETF' | 'COMMODITY' | 'RESERVE';
-export type UnifiedRole = 'CORE' | 'SATELIT' | 'HIGH-BETA' | 'PROXY' | 'STABILITA' | 'MUNÍCIA' | 'Z PEŇAŽENKY';
+export type UnifiedRole = 'CORE' | 'SATELIT' | 'HIGH-BETA' | 'PROXY' | 'STABILITA' | 'CORE AKCIE' | 'MUNÍCIA' | 'Z PEŇAŽENKY';
+/** Phase 8: BRK.Bx + SPYx / bCSPX = one "Core Akcie" category (separate positions, one cap). */
+export const CORE_AKCIE_SYMBOLS = new Set(['SPYx', 'bCSPX', 'BRK.Bx']);
 export type UnifiedFilter = 'ALL' | 'CRYPTO' | 'STOCKS' | 'COMMODITY' | 'RESERVE';
 
 export const UNIFIED_FILTERS: ReadonlyArray<{ key: UnifiedFilter; labelSk: string }> = [
@@ -134,13 +136,13 @@ function dcaClassRole(category: AssetCategory, symbol: string): { assetClass: Un
 const VAULT_MAP: Record<VaultRowLike['symbol'], { assetClass: UnifiedClass; role: UnifiedRole }> = {
   sUSDS: { assetClass: 'RESERVE', role: 'MUNÍCIA' },
   GLDx: { assetClass: 'COMMODITY', role: 'MUNÍCIA' },
-  SPYx: { assetClass: 'STOCKS_ETF', role: 'STABILITA' },
-  'BRK.Bx': { assetClass: 'STOCKS_ETF', role: 'STABILITA' },
+  SPYx: { assetClass: 'STOCKS_ETF', role: 'CORE AKCIE' },
+  'BRK.Bx': { assetClass: 'STOCKS_ETF', role: 'CORE AKCIE' },
 };
 
 /** Auto-Sync (Watchlist) asset → category of the single list. */
-export function dynamicClassRole(p: Pick<DynamicPositionLike, 'assetClass' | 'category'>): { assetClass: UnifiedClass; role: UnifiedRole } {
-  const role: UnifiedRole =
+export function dynamicClassRole(p: Pick<DynamicPositionLike, 'assetClass' | 'category'> & { symbol?: string }): { assetClass: UnifiedClass; role: UnifiedRole } {
+  const role: UnifiedRole = p.symbol && CORE_AKCIE_SYMBOLS.has(p.symbol) ? 'CORE AKCIE' :
     p.category === 'VAULT_PERMANENT' ? 'STABILITA' : p.category === 'VAULT_AMMO' ? 'MUNÍCIA' : p.category === 'PROXY' ? 'PROXY' : p.category === 'SATELLITE' ? 'SATELIT' : p.category === 'CORE' ? 'CORE' : 'HIGH-BETA';
   if (p.assetClass === 'TOKENIZED_STOCK' || p.assetClass === 'TOKENIZED_ETF') return { assetClass: 'STOCKS_ETF', role };
   if (p.assetClass === 'TOKENIZED_COMMODITY') return { assetClass: 'COMMODITY', role };
@@ -290,6 +292,7 @@ export const ROLE_BADGE_CLASS: Record<UnifiedRole, string> = {
   'HIGH-BETA': 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/35',
   PROXY: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35',
   STABILITA: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+  'CORE AKCIE': 'bg-yellow-500/15 text-yellow-200 border-yellow-500/35',
   MUNÍCIA: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
   'Z PEŇAŽENKY': 'bg-zinc-500/15 text-zinc-300 border-zinc-500/35',
 };

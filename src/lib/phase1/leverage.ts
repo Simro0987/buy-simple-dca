@@ -41,6 +41,8 @@ export interface LeveragePositionInput {
   heldQty?: number;
   /** total quantity of the token owned (cold/wallet + DeFi collateral) — for the strict 67/33 cap */
   totalQty?: number;
+  /** Phase 8: display unit override (e.g. 'JitoSOL' when the box is priced in JitoSOL) */
+  unitSk?: string;
 }
 
 /** Phase 6 — live telemetry of an active leveraged position. */
@@ -117,6 +119,14 @@ export interface LeverageBox {
 }
 
 export const FIRST_DEPOSIT_SHARE = 0.33;
+export const SOL_GAS_RESERVE_QTY = 0.05;
+
+/** 33 % of the held qty; JitoSOL additionally never dips into the last 0.05 SOL kept for gas. 4-decimal floor. */
+export function starterDepositQty(key: LeverageAssetKey, heldQty: number): number {
+  const held = Math.max(0, heldQty);
+  const raw = key === 'JitoSOL' ? Math.min(held * FIRST_DEPOSIT_SHARE, Math.max(0, held - SOL_GAS_RESERVE_QTY)) : held * FIRST_DEPOSIT_SHARE;
+  return Math.floor(raw * 1e4) / 1e4;
+}
 
 /**
  * Leverage-loop borrow to reach target LTV t when the borrowed USDC is swapped into more collateral:
@@ -176,7 +186,7 @@ export function evaluateLeverageBox(key: LeverageAssetKey, i: LeveragePositionIn
       : null;
   const newBorrowAllowed = brakeReasonSk === null;
   const label = key === 'JitoSOL' ? 'Kamino (JitoSOL)' : `DeFi Saver (${key})`;
-  const unit = key === 'JitoSOL' ? 'SOL' : key;
+  const unit = i.unitSk ?? (key === 'JitoSOL' ? 'SOL' : key);
   const overTrigger = ltv !== null && ltv > spec.repayTriggerLtvPct;
   const total = Math.max(i.totalQty ?? 0, i.collateralQty);
   const defiSharePct = i.totalQty != null && total > 0 ? r2((i.collateralQty / total) * 100) : null;
@@ -240,13 +250,22 @@ export function evaluateLeverageBox(key: LeverageAssetKey, i: LeveragePositionIn
   if (i.collateralQty <= 0 && i.debtUsd <= 0) {
     const held = Math.max(0, i.heldQty ?? 0);
     if (held > 0) {
-      const q = Math.floor(held * FIRST_DEPOSIT_SHARE * 1e4) / 1e4;
-      const qs = fmtQty(q);
-      return box('FIRST_DEPOSIT', 'Prázdna pozícia — prvý vklad 33 %', `${label}: prvý vklad kolaterálu ${qs} ${unit} ($${usd2(q * price)}) = 33 % z držby`, [
-        { labelSk: `Vlož kolaterál: ${qs} ${unit} ($${usd2(q * price)})`, copyValue: qs, copyLabelSk: 'Kopírovať sumu' },
-      ]);
+      // Phase 8 starter: step 1 = deposit 33 % of the held qty (JitoSOL keeps ≥ 0.05 SOL for gas),
+      // step 2 = USDC borrow that lands exactly on the target leverage / LTV.
+      const q = starterDepositQty(key, held);
+      if (q > 0) {
+        const qs = fmtQty(q);
+        const borrow = loopBorrowToTargetUsd(q * price, 0, spec.targetLtvPct);
+        const lev = spec.maxLeverage.toFixed(2);
+        const step1 = { labelSk: `Krok 1: vlož ${qs} ${unit} ($${usd2(q * price)}) = 33 % z držby${key === 'JitoSOL' ? ` · rezerva ${SOL_GAS_RESERVE_QTY} SOL na gas` : ''}`, copyValue: qs, copyLabelSk: 'Kopírovať ks' };
+        const step2 = newBorrowAllowed
+          ? [{ labelSk: `Krok 2: požičaj $${usd2(borrow)} USDC → ${lev}× (LTV ${spec.targetLtvPct} %)`, copyValue: usd2(borrow), copyLabelSk: 'Kopírovať USDC' }]
+          : [];
+        noteSk = newBorrowAllowed ? null : `Krok 2 (pôžička) pozastavený: ${brakeReasonSk}.`;
+        return box('FIRST_DEPOSIT', `ŠTART PÁKY — vlož ${qs} ${unit}${newBorrowAllowed ? `, potom požičaj $${usd2(borrow)} USDC` : ''}`, `${label}: Krok 1 vlož ${qs} ${unit}${newBorrowAllowed ? ` · Krok 2 požičaj $${usd2(borrow)} USDC (${lev}×, LTV ${spec.targetLtvPct} %)` : ''}`, [step1, ...step2]);
+      }
     }
-    if (dep <= 0) return box('NO_POSITION', 'Žiadna pozícia', `${label}: žiadna pozícia — zapíš kolaterál.`);
+    if (dep <= 0) return box('NO_POSITION', 'Žiadna pozícia', `${label}: ${unit} zatiaľ nedržíš — štartovací príkaz sa zobrazí po nákupe.`);
   }
   // 4) brake without debt → no new borrowing
   if (!newBorrowAllowed) return box('HOLD', `Brzda: ${brakeReasonSk}`, `${label}: ${brakeReasonSk} → nové požičiavanie vypnuté, drž 1.0×`);
@@ -256,7 +275,8 @@ export function evaluateLeverageBox(key: LeverageAssetKey, i: LeveragePositionIn
   if (borrow < 1) return box('HOLD', `Páka v cieli (LTV ${(ltv ?? 0).toFixed(1)} % / ${spec.targetLtvPct} %) — drž`, `${label}: páka v cieli — drž`);
   const depTxt = dep > 0 ? `Vlož ${fmtQty(dep)} ${unit} + ` : '';
   state = 'B';
-  return box('BOOST', `${STATE_HEADLINES_SK.B} — Boost na ${lev}×: požičaj $${usd2(borrow)} USDC`, `${label}: ${depTxt}Boost na ${lev}× — požičaj $${usd2(borrow)} USDC a vymeň za ${unit} (cieľ LTV ${spec.targetLtvPct} %)`, [
+  const headline = i.debtUsd <= 0 && i.collateralQty > 0 ? `PRIESTOR NA BOOST — POŽIČAJ $${usd2(borrow)} USDC` : `${STATE_HEADLINES_SK.B} — Boost na ${lev}×: požičaj $${usd2(borrow)} USDC`;
+  return box('BOOST', headline, `${label}: ${depTxt}Boost na ${lev}× — požičaj $${usd2(borrow)} USDC a vymeň za ${unit} (cieľ LTV ${spec.targetLtvPct} %)`, [
     { labelSk: `${depTxt}Boost na ${lev}×: požičaj $${usd2(borrow)} USDC`, copyValue: usd2(borrow), copyLabelSk: 'Kopírovať USDC' },
   ]);
 }

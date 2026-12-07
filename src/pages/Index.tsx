@@ -1,3 +1,4 @@
+import { usePhase8 } from '@/components/phase8/usePhase8';
 import { usePhase2 } from '@/components/phase2/usePhase2';
 import { WatchlistPanel } from '@/components/phase2/WatchlistPanel';
 import { RemovalPanel } from '@/components/phase2/RemovalPanel';
@@ -48,6 +49,7 @@ export default function Index() {
   const advisor = useAdvisorState();
   const p1 = usePhase1(advisor);
   const p2 = usePhase2(advisor, p1);
+  const p8 = usePhase8(advisor, p1, p2);
   const [activeTabRaw, setActiveTab] = useState<WorkspaceTab>('advisor');
   // Phase 1: Trezor is merged into the unified Portfolio tab
   const activeTab: WorkspaceTab = activeTabRaw === 'vault' ? 'portfolio' : activeTabRaw;
@@ -264,7 +266,7 @@ export default function Index() {
           </div>
         ) : (
           <>
-            {activeTab === 'advisor' && <TodayBox advisor={advisor} p1={p1} />}
+            {activeTab === 'advisor' && <TodayBox advisor={advisor} p1={p1} p8={p8} />}
             {activeTab === 'advisor' && <WatchlistPanel p2={p2} />}
             {activeTab === 'advisor' && (
               <AdvisorScreen
@@ -316,7 +318,7 @@ export default function Index() {
             {activeTab === 'advisor' && <LeverageModule advisor={advisor} p1={p1} />}
 
             {activeTab === 'portfolio' && (
-              <UnifiedPortfolioPanel advisor={advisor} p2={p2} onOpenStakingModal={(sym) => setStakingSymbol(sym)} />
+              <UnifiedPortfolioPanel advisor={advisor} p2={p2} p8={p8} onOpenStakingModal={(sym) => setStakingSymbol(sym)} />
             )}
             {activeTab === 'portfolio' && (
               <VaultScreen

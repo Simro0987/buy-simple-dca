@@ -1,10 +1,14 @@
-# Phase 7 — refresh real xStocks fundamentals (TTM EPS, ROE) from SEC EDGAR XBRL (free, no API key).
-# Writes public/fundamentals/xstocks.json; the app reads it from raw.githubusercontent.com (CORS *),
-# with the bundled copy as a fallback. Does not touch Vercel or Supabase.
+# Phase 7/8 — free, keyless data files for the app (no Vercel / Supabase changes):
+#  · Mondays: SEC EDGAR XBRL fundamentals → public/fundamentals/xstocks.json
+#  · Weekdays after the US close: RWA universe (xStocks registry + DexScreener liquidity + RugCheck + SEC/Yahoo
+#    fundamentals), ETF Top-10 holdings (look-through) and VIX / S&P 500 vs 200D → public/data/*.json
+# The app reads the files from raw.githubusercontent.com (CORS *) with the bundled copy as fallback; a failed fetch
+# never overwrites the last good file.
 name: sec-fundamentals
 on:
   schedule:
-    - cron: '17 6 * * 1' # Mondays 06:17 UTC
+    - cron: '17 6 * * 1' # Mondays 06:17 UTC — SEC fundamentals
+    - cron: '45 21 * * 1-5' # weekdays 21:45 UTC — RWA universe, ETF holdings, VIX / S&P
   workflow_dispatch: {}
 permissions:
   contents: write
@@ -17,14 +21,19 @@ jobs:
         with:
           node-version: '20'
       - name: Fetch SEC EDGAR companyfacts
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 6 * * 1'
         env:
           SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
         run: node scripts/fetch-sec-fundamentals.mjs
+      - name: Fetch RWA universe, ETF holdings, VIX / S&P 500
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '45 21 * * 1-5'
+        continue-on-error: true
+        run: node scripts/fetch-rwa-data.mjs
       - name: Commit when changed
         run: |
-          if git diff --quiet -- public/fundamentals/xstocks.json; then echo "no change"; exit 0; fi
+          if git diff --quiet -- public/fundamentals public/data; then echo "no change"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/fundamentals/xstocks.json
-          git commit -m "chore(data): refresh SEC fundamentals [skip ci]"
+          git add public/fundamentals public/data
+          git commit -m "chore(data): refresh SEC / RWA / ETF / VIX data [skip ci]"
           git push

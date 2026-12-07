@@ -4,6 +4,8 @@ import { LOSS_LOCK_BADGE_SK } from '@/lib/phase6/profitDrip';
 import type { Advisor } from './usePhase1';
 import type { usePhase1 } from './usePhase1';
 import { fmtPct, fmtUsd } from '@/lib/phase1/format';
+import { DualEngineCard } from '@/components/phase8/DualEngineCard';
+import type { usePhase8 } from '@/components/phase8/usePhase8';
 
 const TONE: Record<string, string> = {
   red: 'border-rose-500/45 bg-rose-500/10',
@@ -12,7 +14,7 @@ const TONE: Record<string, string> = {
   sky: 'border-sky-400/30 bg-sky-400/[0.06]',
 };
 
-export function TodayBox({ advisor, p1 }: { advisor: Advisor; p1: ReturnType<typeof usePhase1> }) {
+export function TodayBox({ advisor, p1, p8 }: { advisor: Advisor; p1: ReturnType<typeof usePhase1>; p8?: ReturnType<typeof usePhase8> }) {
   const { today, smartTiming, nearLiq, buyTimer, profitDrip } = p1;
   const timerTone =
     buyTimer.state === 'BUY_NOW'
@@ -71,6 +73,7 @@ export function TodayBox({ advisor, p1 }: { advisor: Advisor; p1: ReturnType<typ
             </li>
           ))}
         </ul>
+        {p8 && <DualEngineCard advisor={advisor} p8={p8} />}
         <div data-testid="buy-timer" className={`rounded-xl border px-2.5 py-2 space-y-0.5 ${timerTone}`}>
           <p data-testid="buy-timer-state" className="text-xs font-bold leading-snug flex items-start gap-1.5">
             <Timer className="w-3.5 h-3.5 shrink-0 mt-0.5" /> {buyTimer.headlineSk}

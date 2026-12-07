@@ -20,6 +20,8 @@ import {
 import type { Advisor } from '@/components/phase1/usePhase1';
 import { useLiveApy } from '@/components/phase1/useLiveApy';
 import type { usePhase2 } from '@/components/phase2/usePhase2';
+import type { usePhase8 } from '@/components/phase8/usePhase8';
+import { CustodyExposureCard } from '@/components/phase8/CustodyExposureCard';
 
 const STAKING_YIELD = new Set(['wstETH', 'SOL', 'HYPE', 'sUSDS']);
 
@@ -33,10 +35,12 @@ function q6(v: number): string {
 export function UnifiedPortfolioPanel({
   advisor,
   p2,
+  p8,
   onOpenStakingModal,
 }: {
   advisor: Advisor;
   p2: ReturnType<typeof usePhase2>;
+  p8?: ReturnType<typeof usePhase8>;
   onOpenStakingModal: (symbol: AdvisorSymbol) => void;
 }) {
   const [filter, setFilter] = useState<UnifiedFilter>('ALL');
@@ -146,6 +150,8 @@ export function UnifiedPortfolioPanel({
           </p>
         </div>
       </section>
+
+      {p8 && <CustodyExposureCard p8={p8} />}
 
       {/* 2. ONE LIST OF ALL POSITIONS + QUICK FILTERS */}
       <section data-testid="unified-positions" className="obsidian-card p-3.5 space-y-2.5">

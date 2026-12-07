@@ -50,7 +50,7 @@ describe('Phase 5 — unified multi-asset portfolio', () => {
   it('roles: STABILITA / MUNÍCIA / CORE / SATELIT / HIGH-BETA / PROXY', () => {
     const role = (s: string) => all.find((p) => p.symbol === s)!.role;
     expect([role('BTC'), role('SOL'), role('HYPE'), role('MSTRx'), role('SPYx'), role('sUSDS'), role('GLDx'), role('PAXG')]).toEqual([
-      'CORE', 'SATELIT', 'HIGH-BETA', 'PROXY', 'STABILITA', 'MUNÍCIA', 'MUNÍCIA', 'STABILITA',
+      'CORE', 'SATELIT', 'HIGH-BETA', 'PROXY', 'CORE AKCIE', 'MUNÍCIA', 'MUNÍCIA', 'STABILITA',
     ]);
     expect(dynamicClassRole({ assetClass: 'TOKENIZED_ETF', category: 'VAULT_PERMANENT' })).toEqual({ assetClass: 'STOCKS_ETF', role: 'STABILITA' });
   });

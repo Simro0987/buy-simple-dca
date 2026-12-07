@@ -1,6 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
 import { decodeHealthFactor, decodeReserveTokens } from '@/lib/phase7/aaveAccount';
 import type { AdvisorSymbol, AdvisorTransaction } from '@/lib/advisorAssets';
+import { normalizeRpcUrl, readPhase8Prefs } from '@/lib/phase8/prefs';
 
 export type WalletType =
   | 'ARBITRUM_EOA'
@@ -157,11 +158,41 @@ export const ETHEREUM_PUBLIC_RPCS: readonly string[] = [
   'https://eth.llamarpc.com',
 ];
 
+// Phase 8: free CORS-friendly public RPCs (auto-fallback). Most free nodes now block *indexed* calls
+// (getTokenAccountsByOwner) — those fall back to a custom RPC from Settings, then to Jupiter Ultra holdings (free).
 export const SOLANA_PUBLIC_RPCS: readonly string[] = [
   'https://solana-rpc.publicnode.com',
-  'https://rpc.ankr.com/solana',
   'https://api.mainnet-beta.solana.com',
 ];
+
+/** Custom RPC from Settings (e.g. Helius) first, then the public list. */
+export function solanaRpcList(): string[] {
+  const custom = normalizeRpcUrl(readPhase8Prefs().solanaRpcUrl);
+  return [...(custom ? [custom] : []), ...SOLANA_PUBLIC_RPCS.filter((r) => r !== custom)];
+}
+
+const rpcHost = (u: string) => {
+  try {
+    return new URL(u).host;
+  } catch {
+    return u;
+  }
+};
+
+/** Jupiter Ultra holdings → the same jsonParsed shape as getTokenAccountsByOwner (SPL / Token-2022 split). */
+export function jupiterHoldingsToAccounts(j: unknown): { spl: SolanaParsedTokenAccount[]; t22: SolanaParsedTokenAccount[]; lamports: number | null } {
+  const spl: SolanaParsedTokenAccount[] = [];
+  const t22: SolanaParsedTokenAccount[] = [];
+  const o = (j ?? {}) as { amount?: string; tokens?: Record<string, Array<{ amount?: string; uiAmount?: number; decimals?: number; programId?: string }>> };
+  for (const [mint, rows] of Object.entries(o.tokens ?? {})) {
+    for (const r of rows ?? []) {
+      const acct: SolanaParsedTokenAccount = { account: { data: { parsed: { info: { mint, tokenAmount: { uiAmount: r.uiAmount ?? null, amount: r.amount, decimals: r.decimals } } } } } };
+      (r.programId === SOLANA_TOKEN_2022_PROGRAM_ID ? t22 : spl).push(acct);
+    }
+  }
+  const lamports = o.amount !== undefined && Number.isFinite(Number(o.amount)) ? Number(o.amount) : null;
+  return { spl, t22, lamports };
+}
 
 export const SOLANA_SPL_TOKEN_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 export const SOLANA_TOKEN_2022_PROGRAM_ID = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
@@ -736,22 +767,28 @@ export async function readAaveV3ArbitrumAccount(
 async function solanaRpcCall<T>(
   method: string,
   params: unknown[],
-): Promise<{ result: T | null; rpcUsed: string | null }> {
-  for (const rpc of SOLANA_PUBLIC_RPCS) {
-    const res = await fetchJsonTimeout<{ result?: T; error?: unknown }>(
-      rpc,
-      {
+): Promise<{ result: T | null; rpcUsed: string | null; errors: string[] }> {
+  const errors: string[] = [];
+  for (const rpc of solanaRpcList()) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const r = await fetch(rpc, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      },
-      6000,
-    );
-    if (res && !res.error && res.result !== undefined) {
-      return { result: res.result, rpcUsed: rpc };
+        signal: controller.signal,
+      });
+      const j = (await r.json().catch(() => null)) as { result?: T; error?: { message?: string } } | null;
+      if (r.ok && j && !j.error && j.result !== undefined) return { result: j.result, rpcUsed: rpc, errors };
+      errors.push(`${rpcHost(rpc)}: ${j?.error?.message ?? `HTTP ${r.status}`}`);
+    } catch (e) {
+      errors.push(`${rpcHost(rpc)}: ${controller.signal.aborted ? 'timeout 6 s' : 'sieť / CORS'}`);
+    } finally {
+      clearTimeout(timer);
     }
   }
-  return { result: null, rpcUsed: null };
+  return { result: null, rpcUsed: null, errors };
 }
 
 /**
@@ -1032,25 +1069,42 @@ async function syncSingleWalletDirect(wallet: UserWalletRow): Promise<WalletSync
       ]),
     ]);
 
-    if (!balRes.rpcUsed && !splRes.rpcUsed && !token2022Res.rpcUsed) {
+    // Phase 8: indexed token calls are blocked on most free nodes → Jupiter Ultra holdings fallback (free, CORS)
+    let splRows = splRes.result?.value ?? null;
+    let t22Rows = token2022Res.result?.value ?? null;
+    let tokenSource = splRes.rpcUsed ? rpcHost(splRes.rpcUsed) : null;
+    let lamportsFallback: number | null = null;
+    if (splRows === null || t22Rows === null) {
+      const jup = await fetchJsonTimeout<unknown>(`https://lite-api.jup.ag/ultra/v1/holdings/${wallet.address}`, undefined, 8000);
+      if (jup) {
+        const conv = jupiterHoldingsToAccounts(jup);
+        splRows = splRows ?? conv.spl;
+        t22Rows = t22Rows ?? conv.t22;
+        lamportsFallback = conv.lamports;
+        tokenSource = 'Jupiter Ultra holdings (fallback)';
+      }
+    }
+
+    if (!balRes.rpcUsed && splRows === null && lamportsFallback === null) {
+      const why = [...new Set([...balRes.errors, ...splRes.errors])].slice(0, 4).join(' · ');
       return {
         balances: {},
         discoveredTokens: [],
         rpcSource: 'Solana RPC Fallback',
         syncedAt,
-        error:
-          'Solana RPC uzly (PublicNode, Ankr, Mainnet-Beta) sú dočasne preťažené alebo nedostupné — skús o chvíľu.',
+        error: `Solana sync zlyhal — ${why || 'žiadne RPC neodpovedalo'}. Tip: vlož vlastné Solana RPC (napr. Helius free) v Nastaveniach.`,
       };
     }
 
-    const lamports = balRes.result?.value ?? 0;
+    const lamports = balRes.result?.value ?? lamportsFallback ?? 0;
     if (lamports > 0) balances.SOL = Number((lamports / 1e9).toFixed(6));
 
-    const parsed = parseSolanaDualProgramAccounts(
-      splRes.result?.value ?? [],
-      token2022Res.result?.value ?? [],
-    );
+    const parsed = parseSolanaDualProgramAccounts(splRows ?? [], t22Rows ?? []);
     Object.assign(balances, parsed.knownBalances);
+    const tokenError =
+      splRows === null
+        ? `SPL tokeny nenačítané — ${[...new Set(splRes.errors)].slice(0, 3).join(' · ')}. Vlož vlastné Solana RPC (napr. Helius) v Nastaveniach.`
+        : null;
 
     const enrichedUnknown = await enrichSolanaUnknownMints(parsed.unknownMints);
     discoveredTokens.push(...enrichedUnknown);
@@ -1089,9 +1143,9 @@ async function syncSingleWalletDirect(wallet: UserWalletRow): Promise<WalletSync
     return {
       balances,
       discoveredTokens,
-      rpcSource: balRes.rpcUsed ?? splRes.rpcUsed ?? 'Solana Mainnet RPC',
+      rpcSource: [balRes.rpcUsed ? rpcHost(balRes.rpcUsed) : null, tokenSource ? `tokeny: ${tokenSource}` : null].filter(Boolean).join(' · ') || 'Solana Mainnet RPC',
       syncedAt,
-      error: null,
+      error: tokenError,
     };
   }
 

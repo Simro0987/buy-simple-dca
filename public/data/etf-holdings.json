@@ -1,0 +1,171 @@
+{
+ "source": "Yahoo Finance topHoldings",
+ "generatedAt": "2026-12-07T20:00:03.397Z",
+ "etfs": {
+  "bCSPX": {
+   "yahoo": "CSSPX.MI",
+   "top": [
+    {
+     "symbol": "AAPL",
+     "name": "Apple Inc",
+     "weightPct": 7.696
+    },
+    {
+     "symbol": "NVDA",
+     "name": "NVIDIA Corp",
+     "weightPct": 7.578
+    },
+    {
+     "symbol": "MSFT",
+     "name": "Microsoft Corp",
+     "weightPct": 5.93
+    },
+    {
+     "symbol": "AMZN",
+     "name": "Amazon.com Inc",
+     "weightPct": 3.61
+    },
+    {
+     "symbol": "GOOGL",
+     "name": "Alphabet Inc Class A",
+     "weightPct": 2.513
+    },
+    {
+     "symbol": "AVGO",
+     "name": "Broadcom Inc",
+     "weightPct": 2.374
+    },
+    {
+     "symbol": "META",
+     "name": "Meta Platforms Inc Class A",
+     "weightPct": 2.075
+    },
+    {
+     "symbol": "GOOG",
+     "name": "Alphabet Inc Class C",
+     "weightPct": 2.024
+    },
+    {
+     "symbol": "LLY",
+     "name": "Eli Lilly and Co",
+     "weightPct": 1.736
+    },
+    {
+     "symbol": "TSLA",
+     "name": "Tesla Inc",
+     "weightPct": 1.724
+    }
+   ]
+  },
+  "QQQx": {
+   "yahoo": "QQQ",
+   "top": [
+    {
+     "symbol": "AAPL",
+     "name": "Apple Inc",
+     "weightPct": 8.804
+    },
+    {
+     "symbol": "NVDA",
+     "name": "NVIDIA Corp",
+     "weightPct": 6.265
+    },
+    {
+     "symbol": "MSFT",
+     "name": "Microsoft Corp",
+     "weightPct": 6.165
+    },
+    {
+     "symbol": "AMZN",
+     "name": "Amazon.com Inc",
+     "weightPct": 4.756
+    },
+    {
+     "symbol": "TSLA",
+     "name": "Tesla Inc",
+     "weightPct": 3.704
+    },
+    {
+     "symbol": "MU",
+     "name": "Micron Technology Inc",
+     "weightPct": 3.668
+    },
+    {
+     "symbol": "AMD",
+     "name": "Advanced Micro Devices Inc",
+     "weightPct": 3.285
+    },
+    {
+     "symbol": "META",
+     "name": "Meta Platforms Inc Class A",
+     "weightPct": 3.21
+    },
+    {
+     "symbol": "WMT",
+     "name": "Walmart Inc",
+     "weightPct": 2.975
+    },
+    {
+     "symbol": "GOOGL",
+     "name": "Alphabet Inc Class A",
+     "weightPct": 2.951
+    }
+   ]
+  },
+  "SPYx": {
+   "yahoo": "SPY",
+   "top": [
+    {
+     "symbol": "AAPL",
+     "name": "Apple Inc",
+     "weightPct": 8.151
+    },
+    {
+     "symbol": "NVDA",
+     "name": "NVIDIA Corp",
+     "weightPct": 5.825
+    },
+    {
+     "symbol": "MSFT",
+     "name": "Microsoft Corp",
+     "weightPct": 5.708
+    },
+    {
+     "symbol": "AMZN",
+     "name": "Amazon.com Inc",
+     "weightPct": 4.007
+    },
+    {
+     "symbol": "GOOGL",
+     "name": "Alphabet Inc Class A",
+     "weightPct": 2.733
+    },
+    {
+     "symbol": "AVGO",
+     "name": "Broadcom Inc",
+     "weightPct": 2.435
+    },
+    {
+     "symbol": "META",
+     "name": "Meta Platforms Inc Class A",
+     "weightPct": 2.204
+    },
+    {
+     "symbol": "GOOG",
+     "name": "Alphabet Inc Class C",
+     "weightPct": 2.188
+    },
+    {
+     "symbol": "TSLA",
+     "name": "Tesla Inc",
+     "weightPct": 1.84
+    },
+    {
+     "symbol": "LLY",
+     "name": "Eli Lilly and Co",
+     "weightPct": 1.76
+    }
+   ]
+  }
+ }
+}
