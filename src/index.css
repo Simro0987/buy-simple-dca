@@ -54,68 +54,76 @@
     --sidebar-ring: 142 70% 40%;
   }
 
-  /* ── Web3 "Deep Space" dark theme ──────────────────────────────────────── */
+  /* ── Obsidian Private Wealth × Institutional DeFi Terminal ────────────── */
   .dark {
-    --background: 0 0% 2%;
-    --foreground: 0 0% 96%;
+    --background: 220 30% 4%;
+    --foreground: 210 20% 96%;
 
-    --card: 0 0% 4%;
-    --card-foreground: 0 0% 96%;
+    --card: 218 27% 8%;
+    --card-foreground: 210 20% 96%;
 
-    --popover: 0 0% 4%;
-    --popover-foreground: 0 0% 96%;
+    --popover: 218 27% 8%;
+    --popover-foreground: 210 20% 96%;
 
-    --primary: 154 100% 38%;
-    --primary-foreground: 0 0% 2%;
+    --primary: 160 84% 39%;
+    --primary-foreground: 220 30% 4%;
 
-    --secondary: 0 0% 6%;
-    --secondary-foreground: 0 0% 72%;
+    --secondary: 218 30% 10%;
+    --secondary-foreground: 215 16% 74%;
 
-    --muted: 0 0% 5%;
-    --muted-foreground: 0 0% 42%;
+    --muted: 218 26% 11%;
+    --muted-foreground: 215 14% 55%;
 
-    --accent: 270 80% 60%;
-    --accent-foreground: 0 0% 98%;
+    --accent: 199 89% 60%;
+    --accent-foreground: 220 30% 4%;
 
-    --destructive: 0 72% 51%;
+    --destructive: 350 89% 60%;
     --destructive-foreground: 0 0% 98%;
 
-    --border: 0 0% 100% / 0.1;
-    --input: 0 0% 8%;
-    --ring: 154 100% 38%;
+    --border: 0 0% 100% / 0.07;
+    --input: 218 26% 12%;
+    --ring: 160 84% 39%;
 
-    --radius: 1.5rem;
+    --radius: 1rem;
 
-    --gain: 154 100% 38%;
-    --loss: 0 72% 51%;
+    --gain: 160 84% 39%;
+    --loss: 350 89% 60%;
     --warning: 38 92% 50%;
 
-    --nav-bg: 240 10% 1%;
-    --nav-active: 154 100% 38%;
-    --nav-inactive: 240 5% 38%;
+    --nav-bg: 220 30% 4%;
+    --nav-active: 160 84% 39%;
+    --nav-inactive: 215 14% 48%;
 
-    --sidebar-background: 240 8% 5%;
-    --sidebar-foreground: 0 0% 96%;
-    --sidebar-primary: 154 100% 38%;
-    --sidebar-primary-foreground: 240 10% 2%;
-    --sidebar-accent: 240 6% 11%;
-    --sidebar-accent-foreground: 0 0% 96%;
-    --sidebar-border: 240 6% 11%;
-    --sidebar-ring: 154 100% 38%;
+    --sidebar-background: 220 32% 6%;
+    --sidebar-foreground: 210 20% 96%;
+    --sidebar-primary: 160 84% 39%;
+    --sidebar-primary-foreground: 220 30% 4%;
+    --sidebar-accent: 218 26% 11%;
+    --sidebar-accent-foreground: 210 20% 96%;
+    --sidebar-border: 0 0% 100% / 0.06;
+    --sidebar-ring: 160 84% 39%;
 
-    /* ── Web3 glow CSS variables ─────────────────────────────────── */
+    /* ── Ambient semantic tokens (2026 Obsidian-Navy Bento) ──────── */
+    --obsidian-canvas: #050811;
+    --obsidian-sidebar: #080C17;
+    --obsidian-surface: rgba(12, 18, 32, 0.90);
+    --obsidian-elevated: #111827;
+    --obsidian-border: rgba(255, 255, 255, 0.08);
+    --obsidian-border-inner: rgba(255, 255, 255, 0.06);
+
+    /* ── Web3 glow CSS variables (preserved for isolated modules) ─── */
     --glow-purple:  0 0 20px 3px rgba(153, 69, 255, 0.35);
-    --glow-green:   0 0 20px 3px rgba( 20,241, 149, 0.35);
-    --glow-magenta: 0 0 20px 3px rgba(255,  0, 122, 0.35);
-    --glow-cyan:    0 0 20px 3px rgba(  0,229, 255, 0.35);
-    --glow-gold:    0 0 20px 3px rgba(255,184,   0, 0.35);
+    --glow-green:   0 0 20px 3px rgba( 16,185, 129, 0.25);
+    --glow-magenta: 0 0 20px 3px rgba(244, 63,  94, 0.28);
+    --glow-cyan:    0 0 20px 3px rgba( 56,189, 248, 0.28);
+    --glow-gold:    0 0 20px 3px rgba(245,158,  11, 0.28);
   }
 }
 
 @layer base {
-  /* Force the deep space background on html — never shows white flash */
+  /* Rich Obsidian-Navy atmospheric canvas — never flat gray */
   html {
-    background-color: #050505;
+    background-color: #050811;
   }
 
   * {
@@ -123,14 +131,18 @@
   }
 
   body {
-    @apply bg-background text-foreground font-sans;
-    font-family: 'Inter', sans-serif;
+    @apply bg-[#050811] text-zinc-100 font-sans;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #050811;
+    background-image:
+      radial-gradient(ellipse 68% 44% at 22% -6%, rgba(16, 185, 129, 0.08), transparent 68%),
+      radial-gradient(ellipse 64% 40% at 84% -8%, rgba(99, 102, 241, 0.065), transparent 70%);
+    background-attachment: fixed;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overscroll-behavior: none;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
-    /* Ensure body fills and inherits the dark background */
     min-height: 100dvh;
   }
 
@@ -211,10 +223,38 @@
     display: none;
   }
 
-  /* ── data-value: monospace financial numbers ────────────────────────────── */
+  /* ── 2026 Fintech Bento-Grid surface utilities ─────────────────────────── */
+  .obsidian-card {
+    background: rgba(12, 18, 32, 0.90);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 1rem;
+    box-shadow:
+      0 8px 32px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
+  .obsidian-tile {
+    background: rgba(17, 24, 39, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 0.75rem;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  }
+
+  .obsidian-kicker {
+    font-size: 11px;
+    line-height: 1.25;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: rgb(161 161 170);
+  }
+
+  /* ── data-value: monospace financial numbers with strict tabular alignment */
   .data-value,
   .money-value {
-    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.02em;
   }

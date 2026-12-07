@@ -45,9 +45,15 @@ export default {
           foreground: "hsl(var(--accent-foreground))",
         },
 
-        /* ── Web3 "Deep Space" palette ───────────────────────────────── */
-        // Backgrounds
-        'space':       { DEFAULT: '#050505', soft: '#0A0A0F', card: '#0F0F1A' },
+        /* ── Obsidian-Navy Bento-Grid Fintech Terminal ─────────────── */
+        'obsidian': {
+          canvas: '#050811',
+          sidebar: '#080C17',
+          surface: '#0C1220',
+          elevated: '#111827',
+        },
+        /* ── Web3 "Deep Space" palette (preserved for legacy views) ── */
+        'space':       { DEFAULT: '#050811', soft: '#080C17', card: '#0C1220' },
         // Neon accents
         'neon-purple': { DEFAULT: '#9945FF', glow: '#9945FF40', soft: '#9945FF20' },
         'neon-green':  { DEFAULT: '#14F195', glow: '#14F19540', soft: '#14F19520' },
