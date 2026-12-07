@@ -77,10 +77,8 @@ export function computeStakingAndLevels(params: {
 }): StakingHint {
   const spot = params.spotPriceUsd && params.spotPriceUsd > 0 ? params.spotPriceUsd : null;
   const assetSnap = params.market?.payload?.assets?.[params.symbol];
-  const atrPct =
-    params.symbol === 'BTC' && params.market?.btc_atr_14 && spot
-      ? Math.max(0.015, Math.min(0.12, params.market.btc_atr_14 / spot))
-      : 0.045;
+  const atr14 = assetSnap?.atr_14d_usd ?? null;
+  const atrPct = atr14 && spot ? Math.max(0.015, Math.min(0.12, atr14 / spot)) : 0.045;
 
   const supportS1Usd = spot
     ? Number(
@@ -93,7 +91,7 @@ export function computeStakingAndLevels(params: {
     ? Number((spot * (1 + atrPct * 1.15)).toFixed(spot >= 100 ? 2 : 4))
     : null;
 
-  const rsi = assetSnap?.rsi_14;
+  const rsi = params.symbol === 'BTC' ? params.market?.btc_weekly_rsi : null;
   const whyLimitSk =
     rsi !== null && rsi !== undefined && rsi > 60
       ? `RSI ${rsi.toFixed(0)} je zvýšené — 7D limit zachytí krátkodobý pullback bez preplatenia.`

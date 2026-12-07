@@ -9,7 +9,6 @@ import {
   Menu,
   RefreshCw,
   Settings2,
-  Vault,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
@@ -31,6 +30,10 @@ import { EditTransactionModal } from '@/components/advisor/EditTransactionModal'
 import { ManualTokenEntryModal } from '@/components/advisor/ManualTokenEntryModal';
 import { PortfolioImportModal } from '@/components/advisor/PortfolioImportModal';
 import { formatDateSk } from '@/components/advisor/formatters';
+import { usePhase1 } from '@/components/phase1/usePhase1';
+import { TodayBox } from '@/components/phase1/TodayBox';
+import { LeverageModule } from '@/components/phase1/LeverageModule';
+import { UnifiedPortfolioExtras } from '@/components/phase1/UnifiedPortfolioExtras';
 
 const IsolatedAgentPage = lazy(() =>
   import('@/pages/AgentPage').then((m) => ({ default: m.AgentPage })),
@@ -39,7 +42,10 @@ const IsolatedAgentPage = lazy(() =>
 export default function Index() {
   const { user, signOut } = useAuth();
   const advisor = useAdvisorState();
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('advisor');
+  const p1 = usePhase1(advisor);
+  const [activeTabRaw, setActiveTab] = useState<WorkspaceTab>('advisor');
+  // Phase 1: Trezor is merged into the unified Portfolio tab
+  const activeTab: WorkspaceTab = activeTabRaw === 'vault' ? 'portfolio' : activeTabRaw;
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
   const [sidebarDesktopCollapsed, setSidebarDesktopCollapsed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -92,7 +98,7 @@ export default function Index() {
   const activeScreenTitle: Record<WorkspaceTab, string> = {
     advisor: 'Advisor',
     portfolio: 'Portfólio',
-    vault: 'Trezor',
+    vault: 'Portfólio',
     journal: 'Limity & Denník',
     agents: 'AI Agenti',
   };
@@ -252,6 +258,7 @@ export default function Index() {
           </div>
         ) : (
           <>
+            {activeTab === 'advisor' && <TodayBox advisor={advisor} p1={p1} />}
             {activeTab === 'advisor' && (
               <AdvisorScreen
                 systemState={advisor.systemState}
@@ -299,6 +306,9 @@ export default function Index() {
               />
             )}
 
+            {activeTab === 'advisor' && <LeverageModule advisor={advisor} p1={p1} />}
+
+            {activeTab === 'portfolio' && <UnifiedPortfolioExtras advisor={advisor} p1={p1} />}
             {activeTab === 'portfolio' && (
               <PortfolioScreen
                 market={advisor.marketCache}
@@ -345,7 +355,7 @@ export default function Index() {
               />
             )}
 
-            {activeTab === 'vault' && (
+            {activeTab === 'portfolio' && (
               <VaultScreen
                 systemState={advisor.systemState}
                 cycle={advisor.cycle}
@@ -389,7 +399,11 @@ export default function Index() {
                 }}
                 onExpireLimitOrder={async (id) => {
                   await advisor.expireLimitOrderAndRefund(id);
-                  toast.success('Expirovaný limit vrátený do cash rezervy.');
+                  toast.success('Limit zrušený — suma vrátená do cash rezervy.');
+                }}
+                onUnfilledLimitOrder={async (id, dest) => {
+                  await advisor.markLimitUnfilled(id, dest);
+                  toast.success(dest === 'RESERVE' ? 'Nenaplnil: suma presunutá do rezervy.' : 'Nenaplnil: suma presunutá do ďalšieho týždňa.');
                 }}
                 onEditTransaction={(tx) => setEditingTx(tx)}
                 onDeleteTransaction={async (id) => {
@@ -457,23 +471,22 @@ export default function Index() {
       </main>
       </div>
 
-      {/* Floating Glass Mobile 4-Tab Bottom Navigation Bar (< 1024px) */}
+      {/* Floating Glass Mobile 3-Tab Bottom Navigation Bar (< 1024px) */}
       <nav
         aria-label="Hlavná navigácia"
         className="lg:hidden fixed bottom-2 inset-x-3 z-40 rounded-2xl bg-[#0C1220]/90 backdrop-blur-xl border border-white/[0.09] shadow-[0_8px_32px_rgba(0,0,0,0.55)] nav-safe-bottom"
       >
-        <div className="max-w-xl mx-auto grid grid-cols-4 px-2 py-1.5">
+        <div className="max-w-xl mx-auto grid grid-cols-3 px-2 py-1.5">
           {(
             [
               { id: 'advisor', label: 'Advisor', icon: Activity, badge: null, badgeTone: 'purple' },
               {
                 id: 'portfolio',
-                label: 'Portfólio',
+                label: 'Jednotné Portfólio',
                 icon: Briefcase,
-                badge: advisor.portfolio.rotationTriggers.length || null,
+                badge: advisor.portfolio.rotationTriggers.filter((t) => t.severity === 'ACTION').length || (bridgeReady ? '!' : null),
                 badgeTone: 'purple',
               },
-              { id: 'vault', label: 'Trezor', icon: Vault, badge: bridgeReady ? '!' : null, badgeTone: 'purple' },
               {
                 id: 'journal',
                 label: 'Limity & Denník',

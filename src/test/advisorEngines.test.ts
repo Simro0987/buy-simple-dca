@@ -145,7 +145,7 @@ describe('Phase 2 — Cycle Engine & Dynamic Scoring Engine', () => {
     expect(scoring.bySymbol.HYPE.eligible).toBe(false);
     expect(scoring.bySymbol.HYPE.valueTrapStatus).toBe('BLOCKED');
     expect(scoring.bySymbol.AAVE.valueTrapStatus).toBe('DAMPED_HALF');
-    expect(scoring.bySymbol.MSTRx.mstrCarvePctOfBtc).toBe(50);
+    expect(scoring.bySymbol.MSTRx.mstrCarvePctOfBtc).toBe(15); // Phase 1: smooth carve max 15 % at mNAV ≤ 0.8×
 
     const sumWeights = scoring.assets.reduce((s, a) => s + a.dynamicWeightPct, 0);
     expect(sumWeights).toBeCloseTo(100, 1);

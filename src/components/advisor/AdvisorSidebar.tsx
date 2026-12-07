@@ -71,16 +71,9 @@ export function AdvisorSidebar({
     { id: 'advisor', label: 'Advisor', icon: Activity, badge: null, badgeTone: 'emerald' },
     {
       id: 'portfolio',
-      label: 'Portfólio',
+      label: 'Jednotné Portfólio',
       icon: Briefcase,
-      badge: rotationBadgeCount > 0 ? rotationBadgeCount : null,
-      badgeTone: 'violet',
-    },
-    {
-      id: 'vault',
-      label: 'Trezor',
-      icon: Vault,
-      badge: vaultBridgeReady ? '!' : null,
+      badge: rotationBadgeCount > 0 ? rotationBadgeCount : vaultBridgeReady ? '!' : null,
       badgeTone: 'violet',
     },
     {

@@ -1,3 +1,4 @@
+import { ammoPacePct } from '@/lib/phase1/curves';
 import type { AdvisorSymbol, MarketCache, SystemState } from '@/lib/advisorAssets';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import type { CapitulationEngineResult } from '@/lib/capitulationEngine';
@@ -161,7 +162,8 @@ export function evaluateVaultEngine(
         detailSk: cycle.noSellLockReasonSk ?? 'Predaj BTC je zablokovaný.',
       };
     } else {
-      const ratePct = cycle.sBtc > 94 ? 6.0 : cycle.sBtc >= 86 ? 4.0 : 2.0;
+      // Phase 1: smooth continuous drip-out pace over S_BTC (no zone jumps)
+      const ratePct = Math.max(0, -ammoPacePct(cycle.sBtc));
       const below20PctFloor = initialArbWbtc > 0 && arbWbtcQty <= initialArbWbtc * 0.2;
       const belowMinUsd = arbWbtcUsd < 100;
 
@@ -214,10 +216,8 @@ export function evaluateVaultEngine(
   }
   // 2. PRÍTOK DNU (Bear market: S_BTC < 40 OR mvrvRatio < 1.0)
   else if (cycle.sBtc < 40 || (capitulation.hasData && capitulation.mvrvRatio < 1.0)) {
-    let baseRatePct = 0;
-    if (cycle.sBtc < 15) baseRatePct = 8.0;
-    else if (cycle.sBtc < 25) baseRatePct = 5.0;
-    else if (cycle.sBtc < 40) baseRatePct = 2.5;
+    // Phase 1: smooth continuous drip-in pace over S_BTC (no zone jumps)
+    const baseRatePct = Math.max(0, ammoPacePct(cycle.sBtc));
 
     const acceleratorApplied = capitulation.acceleratorActive && capitulation.overrideDripInPct !== null;
     const ratePct = acceleratorApplied

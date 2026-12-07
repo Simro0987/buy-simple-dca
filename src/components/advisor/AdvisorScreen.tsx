@@ -41,7 +41,10 @@ import type { NewsRadarResponse } from '@/lib/newsRadar';
 import type { MarketBuyDraft } from '@/components/advisor/RecordMarketBuyModal';
 import { formatDateSk, formatPct, formatPriceUsd, formatUsd } from '@/components/advisor/formatters';
 import { CopyPill, NetworkBadge, formatDotDecimal } from '@/components/advisor/TerminalPrimitives';
-import { NewsRadarCard } from '@/components/advisor/NewsRadarCard';
+import { NewsCarousel } from '@/components/phase1/NewsCarousel';
+import { useLiveApy } from '@/components/phase1/useLiveApy';
+import { AssetLiveTags } from '@/components/phase1/AssetLiveTags';
+import { atrLimitDiscountPct } from '@/lib/phase1/format';
 import { TokenLogo } from '@/components/TokenLogo';
 
 interface Props {
@@ -143,6 +146,7 @@ export function AdvisorScreen({
   const [budgetText, setBudgetText] = useState<string>(String(weeklyBudgetUsd));
   const [networkTab, setNetworkTab] = useState<NetworkFilterTab>('ALL');
   const [expandedSitoSymbol, setExpandedSitoSymbol] = useState<string | null>(null);
+  const { tags: apyTags } = useLiveApy();
 
   const handleBudgetInput = (raw: string) => {
     setBudgetText(raw);
@@ -381,7 +385,7 @@ export function AdvisorScreen({
         <div data-testid="teplomer-subscores" className="relative grid grid-cols-3 gap-1.5 sm:gap-2">
           <div className="obsidian-tile px-1.5 sm:px-2.5 py-2.5 text-center">
             <div className="text-[10px] sm:text-[11px] tracking-tight leading-tight text-zinc-400 whitespace-nowrap">
-              Valuácia (55 %)
+              Valuácia ({fearGreedVal !== null ? 50 : 55} %)
             </div>
             <div className="text-base font-semibold text-white data-value mt-1">
               {cycle.pValuation.toFixed(0)}
@@ -389,7 +393,7 @@ export function AdvisorScreen({
           </div>
           <div className="obsidian-tile px-1.5 sm:px-2.5 py-2.5 text-center">
             <div className="text-[10px] sm:text-[11px] tracking-tight leading-tight text-zinc-400 whitespace-nowrap">
-              Momentum (35 %)
+              Momentum ({fearGreedVal !== null ? 30 : 35} %)
             </div>
             <div className="text-base font-semibold text-white data-value mt-1">
               {cycle.pMomentum.toFixed(0)}
@@ -887,7 +891,7 @@ export function AdvisorScreen({
       </div>
 
       {/* BENTO ROW 2: DEDICATED LIVE WORLD & CRYPTO NEWS RADAR (0 API KEYS) */}
-      <NewsRadarCard
+      <NewsCarousel
         newsRadar={newsRadar}
         loading={loadingNewsRadar}
         onRefresh={onRefreshNewsRadar}
@@ -1091,6 +1095,13 @@ export function AdvisorScreen({
                         <p className="text-[11px] text-zinc-500">
                           {order.asset.executionTicker} · {order.asset.dexVenue} · {order.limitNoteSk}
                         </p>
+                        <AssetLiveTags
+                          apy={apyTags[order.redirectedToSusds ? 'sUSDS' : order.asset.symbol]}
+                          lmtPct={atrLimitDiscountPct(
+                            market?.payload?.assets?.[order.asset.symbol]?.atr_14d_usd,
+                            market?.payload?.assets?.[order.asset.symbol]?.price_usd,
+                          )}
+                        />
                       </div>
                     </div>
 
@@ -1344,16 +1355,31 @@ export function AdvisorScreen({
                                 ? 'BTC pod 200W SMA — Satelity aj High-Beta pozastavené, kapitál presmerovaný do CORE BTC.'
                                 : 'Makro brána otvorená.'}
                             </p>
-                            <p>
-                              <strong className="text-zinc-200">Krok 1 (Skóre &amp; Value-Trap):</strong>{' '}
-                              Skóre {row.rawScore.toFixed(0)} · 7D {formatPct(m?.change_7d_pct, 1, true)} ·{' '}
-                              {row.blockedReasonSk || 'Pod váhovým prahom tohto týždňa.'}
-                            </p>
-                            <p>
-                              <strong className="text-zinc-200">Krok 2 (Cap &amp; Sieť):</strong>{' '}
-                              Aktuálny podiel {row.currentSharePct.toFixed(1)} %
-                              {row.asset.portfolioCapPct ? ` / strop ${row.asset.portfolioCapPct} %` : ''}
-                            </p>
+                            {btcUnder200wSma && row.macroDamperActive ? (
+                              <>
+                                <p>
+                                  <strong className="text-zinc-200">Krok 1:</strong> Nevyhodnotené (zlyhal KROK 0)
+                                </p>
+                                <p>
+                                  <strong className="text-zinc-200">Krok 2:</strong> Nevyhodnotené (zlyhal KROK 0)
+                                </p>
+                              </>
+                            ) : (
+                              <>
+                                <p>
+                                  <strong className="text-zinc-200">Krok 1 (Skóre &amp; Value-Trap):</strong>{' '}
+                                  Skóre {row.rawScore.toFixed(0)} · 7D {formatPct(m?.change_7d_pct, 1, true)} ·{' '}
+                                  {row.blockedReasonSk || 'Pod váhovým prahom tohto týždňa.'}
+                                </p>
+                                <p>
+                                  <strong className="text-zinc-200">Krok 2 (Cap &amp; Sieť):</strong>{' '}
+                                  Aktuálny podiel {row.currentSharePct.toFixed(1)} %
+                                  {scoring.capsPct?.[row.asset.symbol] != null
+                                    ? ` / dynamický strop ${scoring.capsPct[row.asset.symbol]!.toFixed(1)} %`
+                                    : ''}
+                                </p>
+                              </>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1440,7 +1466,7 @@ export function AdvisorScreen({
                     <div className="flex items-center justify-between text-[10px] text-zinc-400 data-value">
                       <span>
                         Skóre: {row.rawScore.toFixed(0)} · Podiel: {row.currentSharePct.toFixed(1)} %
-                        {row.asset.portfolioCapPct ? ` / ${row.asset.portfolioCapPct} %` : ''}
+                        {scoring.capsPct?.[row.asset.symbol] != null ? ` / ${scoring.capsPct[row.asset.symbol]!.toFixed(1)} %` : ''}
                       </span>
                       <span>7D: {formatPct(m?.change_7d_pct, 1, true)}</span>
                     </div>
