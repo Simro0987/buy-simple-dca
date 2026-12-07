@@ -1,11 +1,11 @@
 import { ArrowRightLeft, PackagePlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { ASSET_ROUTE_TOKENS, USDC, getNetwork, type NetworkId } from '@/engines/curatorEngine';
-import { fmtPct, fmtUsd } from '@/lib/phase1/format';
+import { fmtPct, fmtSmallPriceUsd, fmtUsd } from '@/lib/phase1/format';
 import { RoutesPanel } from './RoutesPanel';
 import type { usePhase2 } from './usePhase2';
 
-const fmtPx = (v: number) => (v >= 1 ? fmtUsd(v, 2) : `$${Number(v.toPrecision(3))}`);
+const fmtPx = (v: number) => fmtSmallPriceUsd(v);
 
 /** Auto-Sync positions + "Návrhy na odobratie / presun" (mandatory confirmation, never silent). */
 export function RemovalPanel({ p2 }: { p2: ReturnType<typeof usePhase2> }) {

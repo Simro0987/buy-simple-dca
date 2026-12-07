@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, Eye, RefreshCw } from 'lucide-react';
-import { fmtPct, fmtUsd } from '@/lib/phase1/format';
+import { fmtPct, fmtSmallPriceUsd, fmtUsd } from '@/lib/phase1/format';
 import { getNetwork } from '@/engines/curatorEngine';
 import { USDC } from '@/engines/curatorEngine';
 import { RoutesPanel } from './RoutesPanel';
 import type { usePhase2 } from './usePhase2';
 
-const fmtPx = (v: number) => (v >= 1 ? fmtUsd(v, 2) : `$${Number(v.toPrecision(3))}`);
+const fmtPx = (v: number) => fmtSmallPriceUsd(v);
 
 const STATUS_TONE: Record<string, string> = {
   PROMOTED: 'bg-emerald-500/12 text-emerald-300 border-emerald-500/28',

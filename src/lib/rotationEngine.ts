@@ -1,3 +1,4 @@
+import { LEVERAGE_SPECS } from '@/lib/phase1/leverage';
 import { dynamicCapPct } from '@/lib/phase1/curves';
 import { evaluateRotationLock } from '@/lib/phase1/rotationLock';
 import {
@@ -68,6 +69,9 @@ export interface CoreBtcCustodyStatus {
   coldBatchProgressPct: number;
   coldBatchReady: boolean;
   skimAndLockAlert: boolean;
+  /** Phase 6: Aave WBTC LTV > target → never suggest withdrawing collateral; route new DCA to Cold Storage instead */
+  skimWithdrawPaused: boolean;
+  aaveWbtcLtvPct: number | null;
 }
 
 export interface BtcBenchmarkSummary {
@@ -311,6 +315,9 @@ export function derivePortfolioAndRotations(
   );
   const coldBatchReady = effectiveColdBatchUsd >= COLD_STORAGE_BATCH_USD;
   const skimAndLockAlert = equity.netCoreBtc > 0 && equity.aaveSharePct > CORE_BTC_ARB_SKIM_ALERT_PCT;
+  const aaveWbtcLtvPct =
+    equity.defiCollateralWbtc > 0 && equity.debtInBtc > 0 ? Number(((equity.debtInBtc / equity.defiCollateralWbtc) * 100).toFixed(2)) : null;
+  const skimWithdrawPaused = aaveWbtcLtvPct !== null && aaveWbtcLtvPct > LEVERAGE_SPECS.WBTC.targetLtvPct;
 
   const custody: CoreBtcCustodyStatus = {
     coldStorageBtc: equity.coldStorageBtc,
@@ -333,6 +340,8 @@ export function derivePortfolioAndRotations(
     coldBatchProgressPct,
     coldBatchReady,
     skimAndLockAlert,
+    skimWithdrawPaused,
+    aaveWbtcLtvPct,
   };
 
   // 100% BTC DCA Benchmark (strictly DCA Net Equity — Vault & borrowed debt excluded)
@@ -643,3 +652,6 @@ export function buildBenchmarkTimeSeries(
     (a, b) => new Date(a.dateIso).getTime() - new Date(b.dateIso).getTime(),
   );
 }
+
+export const SKIM_PAUSED_MESSAGE_SK =
+  'Výber z Aave pozastavený (LTV nad cieľom) — na vyrovnanie 67/33 smeruj nové týždenné DCA nákupy priamo do Cold Storage.';

@@ -63,6 +63,7 @@ import { evaluateDefiSaverLeverage } from '@/lib/leverageEngine';
 import { summarizeSentinelAlerts } from '@/lib/sentinelEngine';
 import { checkDailyBriefingQuota } from '@/lib/briefingSanitizer';
 import { dampMap, dynamicCapPct, type DampedValue } from '@/lib/phase1/curves';
+import { altExitCapFactor, isAltCategory } from '@/lib/phase6/profitDrip';
 import { applyMnavFallback, type LastKnown } from '@/lib/phase1/lastKnown';
 import { carryForWeek, computeRealizedProfits, isoWeekKey, type CarryOver } from '@/lib/phase1/realized';
 import type { LeverageAssetKey } from '@/lib/phase1/leverage';
@@ -558,7 +559,8 @@ export function useAdvisorState() {
     const targets: Record<string, number> = {};
     for (const a of ALL_DCA_ASSETS) {
       const c = dynamicCapPct(a.portfolioCapPct, cycle.sBtc);
-      if (c !== null) targets[a.symbol] = c;
+      // Phase 6: above S_BTC 75 Satellite / High-Beta caps glide smoothly toward 0 % (damped below)
+      if (c !== null) targets[a.symbol] = isAltCategory(a.category) ? Math.round(c * altExitCapFactor(cycle.sBtc) * 100) / 100 : c;
     }
     return dampMap(dampedCapsRef.current, targets, Date.now());
   }, [cycle.sBtc]);

@@ -29,6 +29,8 @@ export interface StateLayers {
   staked: number;
   collateral: number;
   debt: number;
+  /** debt in USDC (primary display) */
+  debtUsd: number;
   net: number;
 }
 
@@ -106,7 +108,7 @@ export function stateLayersFor(symbol: string, qty: number, priceUsd: number, ct
     const debt = ctx.btcPriceUsd > 0 ? ctx.defiDebtUsdc / ctx.btcPriceUsd : 0;
     const free = pos0(ctx.coldStorageBtc);
     const collateral = pos0(ctx.arbWbtc);
-    return { free, staked: 0, collateral, debt, net: free + collateral - debt };
+    return { free, staked: 0, collateral, debt, debtUsd: pos0(ctx.defiDebtUsdc), net: free + collateral - debt };
   }
   const lk = symbol === 'wstETH' ? 'wstETH' : symbol === 'SOL' ? 'JitoSOL' : null;
   const lp = lk ? ctx.leveragePositions[lk] : undefined;
@@ -116,7 +118,7 @@ export function stateLayersFor(symbol: string, qty: number, priceUsd: number, ct
   const rest = Math.max(0, qty - collateral);
   const free = isYieldBearing ? 0 : rest;
   const staked = isYieldBearing ? rest : 0;
-  return { free, staked, collateral, debt, net: free + staked + collateral - debt };
+  return { free, staked, collateral, debt, debtUsd: lp ? pos0(lp.debtUsd) : 0, net: free + staked + collateral - debt };
 }
 
 function dcaClassRole(category: AssetCategory, symbol: string): { assetClass: UnifiedClass; role: UnifiedRole } {
@@ -212,7 +214,7 @@ export function buildUnifiedPositions(input: {
       pnlPct: avg && t.priceUsd > 0 ? r2(((t.priceUsd - avg) / avg) * 100) : null,
       inBtcBenchmark: false,
       source: dyn ? 'AUTO_SYNC' : 'WALLET',
-      layers: { free: t.quantity, staked: 0, collateral: 0, debt: 0, net: t.quantity },
+      layers: { free: t.quantity, staked: 0, collateral: 0, debt: 0, debtUsd: 0, net: t.quantity },
     });
   }
   // Auto-Sync positions not (yet) seen in this wallet scan — still held per the journal (WACB + last price)
@@ -233,7 +235,7 @@ export function buildUnifiedPositions(input: {
       pnlPct: p.wacbUsd > 0 ? r2(((p.lastPriceUsd - p.wacbUsd) / p.wacbUsd) * 100) : null,
       inBtcBenchmark: false,
       source: 'AUTO_SYNC',
-      layers: { free: p.quantity, staked: 0, collateral: 0, debt: 0, net: p.quantity },
+      layers: { free: p.quantity, staked: 0, collateral: 0, debt: 0, debtUsd: 0, net: p.quantity },
     });
   }
   return out.sort((a, b) => b.valueUsd - a.valueUsd);
@@ -287,3 +289,11 @@ export const ROLE_BADGE_CLASS: Record<UnifiedRole, string> = {
   MUNÍCIA: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
   'Z PEŇAŽENKY': 'bg-zinc-500/15 text-zinc-300 border-zinc-500/35',
 };
+
+/** "Dlh: -$368 USDC (-0.0078 BTC)" — USDC first, token units in brackets. */
+export function formatDebtLine(debtUsd: number, debtQty: number, symbol: string): string {
+  if (!(debtUsd > 0)) return 'Dlh: $0 USDC';
+  const usd = Math.round(debtUsd).toLocaleString('en-US');
+  const q = debtQty >= 1 ? debtQty.toFixed(2) : debtQty.toFixed(Math.min(10, 1 - Math.floor(Math.log10(Math.max(debtQty, 1e-10))))).replace(/(\.\d*?[1-9])0+$/, '$1');
+  return `Dlh: -$${usd} USDC (-${q} ${symbol})`;
+}

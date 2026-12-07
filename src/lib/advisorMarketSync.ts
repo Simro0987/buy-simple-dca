@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import { rsiWilder, weeklyPivotS1 } from '@/lib/phase6/technicals';
 import type {
   AdvisorSymbol,
   AiBriefingRow,
@@ -450,6 +451,8 @@ function buildMetrics(
       closes.length >= 30
         ? Number(Math.max(0, (1 - closes[closes.length - 1] / Math.max(...closes)) * 100).toFixed(2))
         : null,
+    rsi_14d: closes.length >= 15 ? rsiWilder(closes, 14) : null,
+    s1_support_usd: candles ? weeklyPivotS1(candles) : null,
     source,
     sanity_ok: sanityOk,
     sanity_reason: sanityReason,

@@ -66,7 +66,7 @@ describe('Phase 5 — unified multi-asset portfolio', () => {
   });
   it('Rozklad stavov: Voľné + Stakované + Kolaterál − Dlh = Čistá', () => {
     const b = stateLayersFor('BTC', 0.042, 100000, ctx);
-    expect([b.free, b.staked, b.collateral, b.debt]).toEqual([0.03, 0, 0.015, 0.003]);
+    expect([b.free, b.staked, b.collateral, b.debt, b.debtUsd]).toEqual([0.03, 0, 0.015, 0.003, 300]);
     expect(b.net).toBeCloseTo(b.free + b.staked + b.collateral - b.debt, 12);
     expect(b.net).toBeCloseTo(0.042, 9);
     const s = stateLayersFor('SOL', 5, 200, { ...ctx, leveragePositions: { JitoSOL: { collateralQty: 2, debtUsd: 100 } } });
@@ -74,5 +74,13 @@ describe('Phase 5 — unified multi-asset portfolio', () => {
     expect(s.collateral).toBe(2);
     expect(s.net).toBeCloseTo(4.5, 9);
     expect(stateLayersFor('sUSDS', 800, 1, ctx).staked).toBe(800);
+  });
+});
+
+describe('Phase 6 — debt line in USDC first', () => {
+  it('formats "Dlh: -$368 USDC (-0.0078 BTC)"', async () => {
+    const { formatDebtLine } = await import('./unifiedPortfolio');
+    expect(formatDebtLine(368.2, 0.0078, 'BTC')).toBe('Dlh: -$368 USDC (-0.0078 BTC)');
+    expect(formatDebtLine(0, 0, 'SOL')).toBe('Dlh: $0 USDC');
   });
 });

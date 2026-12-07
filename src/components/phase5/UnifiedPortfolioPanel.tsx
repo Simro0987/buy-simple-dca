@@ -7,11 +7,13 @@ import { computePortfolioPnlSummary } from '@/lib/portfolioAnalytics';
 import { computeTakeProfits } from '@/lib/phase1/rotationLock';
 import { atrLimitDiscountPct } from '@/lib/phase1/format';
 import type { AdvisorSymbol } from '@/lib/advisorAssets';
+import { lossLockBadge } from '@/lib/phase6/profitDrip';
 import {
   ROLE_BADGE_CLASS,
   UNIFIED_FILTERS,
   buildUnifiedPositions,
   filterUnified,
+  formatDebtLine,
   summarizeUnified,
   type UnifiedFilter,
 } from '@/lib/phase5/unifiedPortfolio';
@@ -184,6 +186,11 @@ export function UnifiedPortfolioPanel({
                       <span className="text-sm font-semibold text-white">{p.symbol}</span>
                       <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border ${ROLE_BADGE_CLASS[p.role]}`}>{p.role}</span>
                     </div>
+                    {lossLockBadge(advisor.cycle.sBtc, p.role === 'SATELIT' ? 'SATELLITE' : p.role === 'HIGH-BETA' ? 'HIGH_BETA' : p.role, p.pnlPct) && (
+                      <span className="mt-0.5 inline-block text-[9px] font-semibold px-1.5 py-0.5 rounded border bg-orange-500/15 text-orange-300 border-orange-500/40">
+                        {lossLockBadge(advisor.cycle.sBtc, p.role === 'SATELIT' ? 'SATELLITE' : 'HIGH_BETA', p.pnlPct)}
+                      </span>
+                    )}
                     <p className="text-[11px] text-zinc-400 data-value break-words">
                       {q6(p.quantity)} ks · {formatPriceUsd(p.priceUsd)}
                       {p.avgCostUsd ? ` · Priem. ${formatPriceUsd(p.avgCostUsd)}` : ''}
@@ -232,7 +239,7 @@ export function UnifiedPortfolioPanel({
                   <p>Voľné: {q6(L.free)}</p>
                   <p>Stakované: {q6(L.staked)}</p>
                   <p>Kolaterál: {q6(L.collateral)}</p>
-                  <p>Dlh: −{q6(L.debt)}</p>
+                  <p data-testid={`unified-debt-${p.symbol}`}>{formatDebtLine(L.debtUsd, L.debt, p.symbol)}</p>
                   <p className="text-white font-semibold">= Čistá pozícia: {q6(L.net)} {p.symbol}</p>
                   {tp && (
                     <p className="text-zinc-400 pt-1">

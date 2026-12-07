@@ -383,6 +383,9 @@ export interface AssetMarketMetrics {
   alt_btc_90d_low: number | null;
   /** Phase 1: drawdown (positive %) of the last close vs the highest close in the fetched history (≈ ATH) */
   drawdown_from_ath_pct?: number | null;
+  /** Phase 6: daily Wilder RSI(14) and weekly pivot S1 from the same free daily candles */
+  rsi_14d?: number | null;
+  s1_support_usd?: number | null;
   source: string;
   sanity_ok: boolean;
   sanity_reason: string | null;

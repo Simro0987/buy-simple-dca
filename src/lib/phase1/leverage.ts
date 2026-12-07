@@ -39,6 +39,46 @@ export interface LeveragePositionInput {
   depositQty?: number;
   /** quantity of the token held in the portfolio (for the first 33 % collateral deposit) */
   heldQty?: number;
+  /** total quantity of the token owned (cold/wallet + DeFi collateral) — for the strict 67/33 cap */
+  totalQty?: number;
+}
+
+/** Phase 6 — live telemetry of an active leveraged position. */
+export interface LeverageTelemetry {
+  healthFactor: number;
+  /** collateral / debt × 100 */
+  ratioPct: number;
+  /** collateral / (collateral − debt) */
+  leverage: number;
+  collateralUsd: number;
+  debtUsd: number;
+  liqPriceUsd: number;
+  /** negative % move to liquidation, e.g. −49.8 */
+  toLiquidationPct: number;
+}
+
+/** A = safe hold above target · B = room for Boost · C = urgent reduce LTV */
+export type LeverageState = 'A' | 'B' | 'C' | null;
+
+export const STATE_HEADLINES_SK = {
+  A: 'BEZPEČNÉ — DRŽ (LTV nad cieľom, bez Boostu)',
+  B: 'PRIESTOR NA BOOST',
+  C: 'URGENTNÁ AKCIA — ZNÍŽ LTV',
+} as const;
+
+export function leverageTelemetry(collateralQty: number, debtUsd: number, priceUsd: number | null, liqThresholdPct: number): LeverageTelemetry | null {
+  if (!priceUsd || priceUsd <= 0 || collateralQty <= 0 || debtUsd <= 0) return null;
+  const cv = collateralQty * priceUsd;
+  const liq = debtUsd / (collateralQty * (liqThresholdPct / 100));
+  return {
+    healthFactor: r2((cv * (liqThresholdPct / 100)) / debtUsd),
+    ratioPct: Math.round((cv / debtUsd) * 1000) / 10,
+    leverage: cv > debtUsd ? r2(cv / (cv - debtUsd)) : Infinity,
+    collateralUsd: r2(cv),
+    debtUsd: r2(debtUsd),
+    liqPriceUsd: r2(liq),
+    toLiquidationPct: Math.round(((liq - priceUsd) / priceUsd) * 1000) / 10,
+  };
 }
 
 export type LeverageAction = 'BOOST' | 'HOLD' | 'ADD_COLLATERAL_OR_REPAY' | 'UNWIND' | 'FIRST_DEPOSIT' | 'NO_POSITION' | 'NO_DATA';
@@ -66,6 +106,14 @@ export interface LeverageBox {
   options: LeverageOption[];
   /** LTV above the Auto-Repay / manual alert trigger (red) */
   overTrigger: boolean;
+  state: LeverageState;
+  /** short explanation under the headline (state A) */
+  noteSk: string | null;
+  telemetry: LeverageTelemetry | null;
+  /** share of the token already in DeFi (collateral / total), null when unknown */
+  defiSharePct: number | null;
+  /** strict 67/33: ≥ 33 % already in DeFi → never offer more collateral */
+  capBlocksCollateral: boolean;
 }
 
 export const FIRST_DEPOSIT_SHARE = 0.33;
@@ -130,9 +178,17 @@ export function evaluateLeverageBox(key: LeverageAssetKey, i: LeveragePositionIn
   const label = key === 'JitoSOL' ? 'Kamino (JitoSOL)' : `DeFi Saver (${key})`;
   const unit = key === 'JitoSOL' ? 'SOL' : key;
   const overTrigger = ltv !== null && ltv > spec.repayTriggerLtvPct;
-  const base = { spec, ltvPct: ltv, liqPriceUsd: liq, distanceToLiqPct, nearLiquidation, newBorrowAllowed, brakeReasonSk, overTrigger };
+  const total = Math.max(i.totalQty ?? 0, i.collateralQty);
+  const defiSharePct = i.totalQty != null && total > 0 ? r2((i.collateralQty / total) * 100) : null;
+  const capBlocksCollateral = defiSharePct !== null && defiSharePct >= MAX_DEFI_SHARE_PCT;
+  const telemetry = leverageTelemetry(i.collateralQty, i.debtUsd, price, spec.liqThresholdPct);
+  const base = { spec, ltvPct: ltv, liqPriceUsd: liq, distanceToLiqPct, nearLiquidation, newBorrowAllowed, brakeReasonSk, overTrigger, telemetry, defiSharePct, capBlocksCollateral };
+  let state: LeverageState = null;
+  let noteSk: string | null = null;
   const box = (action: LeverageAction, headlineSk: string, commandSk: string, options: LeverageOption[] = [], unwindStepsUsd: number[] = []): LeverageBox => ({
     ...base,
+    state,
+    noteSk,
     action,
     headlineSk,
     commandSk,
@@ -147,17 +203,27 @@ export function evaluateLeverageBox(key: LeverageAssetKey, i: LeveragePositionIn
     const fix = toTargetFix(i.collateralQty, i.debtUsd, price, spec.targetLtvPct);
     const qty = fmtQty(Math.ceil(fix.addQty * 1e4) / 1e4);
     const ltvTxt = Number.isFinite(ltv) ? `${ltv.toFixed(1)} %` : 'dlh bez kolaterálu';
-    const headline = overTrigger
-      ? `LTV ${ltvTxt} nad ${spec.manualAlert ? 'alertom' : 'Auto-Repay'} ${spec.repayTriggerLtvPct} % — bez Boostu`
-      : 'LTV nad cieľom — bez Boostu';
-    const options: LeverageOption[] = [
-      { labelSk: `Doplň kolaterál: ${qty} ${unit} ($${usd2(fix.addUsd)})`, copyValue: qty, copyLabelSk: 'Kopírovať sumu' },
-      { labelSk: `alebo splať dlh: $${usd2(fix.repayUsd)} USDC`, copyValue: usd2(fix.repayUsd), copyLabelSk: 'Kopírovať USDC' },
-    ];
+    const urgent = overTrigger || nearLiquidation;
+    state = urgent ? 'C' : 'A';
+    const why = overTrigger
+      ? `LTV ${ltvTxt} nad ${spec.manualAlert ? 'alertom' : 'Auto-Repay'} ${spec.repayTriggerLtvPct} %`
+      : nearLiquidation
+        ? `do likvidácie len ${distanceToLiqPct!.toFixed(1)} %`
+        : null;
+    noteSk = urgent
+      ? `${why} — zníž LTV na cieľ ${spec.targetLtvPct} % ešte dnes.`
+      : `Netreba konať hneď — LTV ${ltvTxt} je pod ${spec.manualAlert ? 'alertom' : 'Auto-Repay'} ${spec.repayTriggerLtvPct} %. Voliteľný manuálny návrat na cieľ ${spec.targetLtvPct} %:`;
+    if (capBlocksCollateral) noteSk += ` (Strop 67/33: v DeFi už ${defiSharePct!.toFixed(1)} % ${unit} — iba splatenie dlhu.)`;
+    const repay = { labelSk: `${capBlocksCollateral ? 'Splať dlh' : 'alebo splať dlh'}: $${usd2(fix.repayUsd)} USDC`, copyValue: usd2(fix.repayUsd), copyLabelSk: 'Kopírovať USDC' };
+    const options: LeverageOption[] = capBlocksCollateral
+      ? [repay]
+      : [{ labelSk: `Doplň kolaterál: ${qty} ${unit} ($${usd2(fix.addUsd)})`, copyValue: qty, copyLabelSk: 'Kopírovať sumu' }, repay];
     return box(
       'ADD_COLLATERAL_OR_REPAY',
-      headline,
-      `${label}: LTV ${ltvTxt} > cieľ ${spec.targetLtvPct} % → doplň ${qty} ${unit} alebo splať $${usd2(fix.repayUsd)} USDC`,
+      urgent ? STATE_HEADLINES_SK.C : STATE_HEADLINES_SK.A,
+      capBlocksCollateral
+        ? `${label}: LTV ${ltvTxt} > cieľ ${spec.targetLtvPct} % → splať $${usd2(fix.repayUsd)} USDC`
+        : `${label}: LTV ${ltvTxt} > cieľ ${spec.targetLtvPct} % → doplň ${qty} ${unit} alebo splať $${usd2(fix.repayUsd)} USDC`,
       options,
       !newBorrowAllowed && i.debtUsd > 0 ? unwindLadder(i.debtUsd) : [],
     );
@@ -189,7 +255,8 @@ export function evaluateLeverageBox(key: LeverageAssetKey, i: LeveragePositionIn
   const lev = spec.maxLeverage.toFixed(2);
   if (borrow < 1) return box('HOLD', `Páka v cieli (LTV ${(ltv ?? 0).toFixed(1)} % / ${spec.targetLtvPct} %) — drž`, `${label}: páka v cieli — drž`);
   const depTxt = dep > 0 ? `Vlož ${fmtQty(dep)} ${unit} + ` : '';
-  return box('BOOST', `Boost na ${lev}×: požičaj $${usd2(borrow)} USDC`, `${label}: ${depTxt}Boost na ${lev}× — požičaj $${usd2(borrow)} USDC a vymeň za ${unit} (cieľ LTV ${spec.targetLtvPct} %)`, [
+  state = 'B';
+  return box('BOOST', `${STATE_HEADLINES_SK.B} — Boost na ${lev}×: požičaj $${usd2(borrow)} USDC`, `${label}: ${depTxt}Boost na ${lev}× — požičaj $${usd2(borrow)} USDC a vymeň za ${unit} (cieľ LTV ${spec.targetLtvPct} %)`, [
     { labelSk: `${depTxt}Boost na ${lev}×: požičaj $${usd2(borrow)} USDC`, copyValue: usd2(borrow), copyLabelSk: 'Kopírovať USDC' },
   ]);
 }
