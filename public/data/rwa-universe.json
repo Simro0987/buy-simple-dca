@@ -1,40 +1,40 @@
 {
  "source": "Backed xStocks registry + Jupiter price v3 + SEC EDGAR / Yahoo quoteSummary",
- "generatedAt": "2026-12-07T20:04:57.726Z",
+ "generatedAt": "2026-12-08T07:19:24.888Z",
  "minLiquidityUsd": 50000,
  "tokens": [
   {
-   "symbol": "QQQx",
-   "name": "Nasdaq xStock",
-   "isin": "CH1436219724",
-   "underlying": "QQQ",
-   "underlyingIsin": "US46090E1038",
-   "yahoo": "QQQ",
-   "assetClass": "TOKENIZED_ETF",
+   "symbol": "CRCLx",
+   "name": "Circle xStock",
+   "isin": "CH1436219773",
+   "underlying": "CRCL",
+   "underlyingIsin": "US1725731079",
+   "yahoo": "CRCL",
+   "assetClass": "TOKENIZED_STOCK",
    "region": "US",
    "dividends": "AUTO_DRIP",
    "deployments": {
-    "SOLANA": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
-    "HYPERLIQUID": "0xa753a7395cae905cd615da0b82a53e0560f250af",
-    "BNB": "0xa753a7395cae905cd615da0b82a53e0560f250af",
-    "OPTIMISM": "0xa753a7395cae905cd615da0b82a53e0560f250af",
-    "ARBITRUM": "0xa753a7395cae905cd615da0b82a53e0560f250af"
+    "SOLANA": "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",
+    "ARBITRUM": "0xfebded1b0986a8ee107f5ab1a1c5a813491deceb",
+    "BNB": "0xfebded1b0986a8ee107f5ab1a1c5a813491deceb",
+    "OPTIMISM": "0xfebded1b0986a8ee107f5ab1a1c5a813491deceb",
+    "HYPERLIQUID": "0xfebded1b0986a8ee107f5ab1a1c5a813491deceb"
    },
-   "solanaMint": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
+   "solanaMint": "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",
    "evmPool": null,
-   "solanaLiquidityUsd": 2292867,
-   "solanaVolume24hUsd": 1432512,
+   "solanaLiquidityUsd": 2391171,
+   "solanaVolume24hUsd": 3140078,
    "solanaDex": "raydium",
-   "priceUsd": 644.31,
-   "fundamentals": null,
-   "security": {
-    "source": "RugCheck",
-    "score": 81,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
+   "priceUsd": 45.81,
+   "fundamentals": {
+    "source": "Yahoo",
+    "epsTtm": 1.66,
+    "peTtm": 27.45,
+    "roePct": 13.44,
+    "epsGrowth5yPct": 32.1,
+    "currency": "USD"
+   },
+   "security": null
   },
   {
    "symbol": "NVDAx",
@@ -55,10 +55,10 @@
    },
    "solanaMint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
    "evmPool": null,
-   "solanaLiquidityUsd": 2239834,
-   "solanaVolume24hUsd": 3178985,
+   "solanaLiquidityUsd": 2387525,
+   "solanaVolume24hUsd": 2410730,
    "solanaDex": "raydium",
-   "priceUsd": 129.86,
+   "priceUsd": 134.47,
    "fundamentals": {
     "source": "SEC",
     "epsTtm": 7.91,
@@ -75,36 +75,29 @@
    }
   },
   {
-   "symbol": "CRCLx",
-   "name": "Circle xStock",
-   "isin": "CH1436219773",
-   "underlying": "CRCL",
-   "underlyingIsin": "US1725731079",
-   "yahoo": "CRCL",
-   "assetClass": "TOKENIZED_STOCK",
+   "symbol": "QQQx",
+   "name": "Nasdaq xStock",
+   "isin": "CH1436219724",
+   "underlying": "QQQ",
+   "underlyingIsin": "US46090E1038",
+   "yahoo": "QQQ",
+   "assetClass": "TOKENIZED_ETF",
    "region": "US",
    "dividends": "AUTO_DRIP",
    "deployments": {
-    "SOLANA": "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",
-    "ARBITRUM": "0xfebded1b0986a8ee107f5ab1a1c5a813491deceb",
-    "BNB": "0xfebded1b0986a8ee107f5ab1a1c5a813491deceb",
-    "OPTIMISM": "0xfebded1b0986a8ee107f5ab1a1c5a813491deceb",
-    "HYPERLIQUID": "0xfebded1b0986a8ee107f5ab1a1c5a813491deceb"
+    "SOLANA": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
+    "HYPERLIQUID": "0xa753a7395cae905cd615da0b82a53e0560f250af",
+    "BNB": "0xa753a7395cae905cd615da0b82a53e0560f250af",
+    "OPTIMISM": "0xa753a7395cae905cd615da0b82a53e0560f250af",
+    "ARBITRUM": "0xa753a7395cae905cd615da0b82a53e0560f250af"
    },
-   "solanaMint": "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",
+   "solanaMint": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
    "evmPool": null,
-   "solanaLiquidityUsd": 2215508,
-   "solanaVolume24hUsd": 3370556,
+   "solanaLiquidityUsd": 2305646,
+   "solanaVolume24hUsd": 732331,
    "solanaDex": "raydium",
-   "priceUsd": 45.57,
-   "fundamentals": {
-    "source": "Yahoo",
-    "epsTtm": 1.66,
-    "peTtm": 27.46,
-    "roePct": 13.44,
-    "epsGrowth5yPct": 32.1,
-    "currency": "USD"
-   },
+   "priceUsd": 651.43,
+   "fundamentals": null,
    "security": {
     "source": "RugCheck",
     "score": 81,
@@ -133,62 +126,17 @@
    },
    "solanaMint": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
    "evmPool": null,
-   "solanaLiquidityUsd": 1906041,
-   "solanaVolume24hUsd": 5212569,
+   "solanaLiquidityUsd": 1918812,
+   "solanaVolume24hUsd": 5145404,
    "solanaDex": "raydium",
-   "priceUsd": 367.1,
+   "priceUsd": 368.9,
    "fundamentals": {
     "source": "SEC",
     "epsTtm": 0.91,
     "roePct": 3.6,
     "epsGrowth5yPct": 38.75
    },
-   "security": {
-    "source": "RugCheck",
-    "score": 81,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
-  },
-  {
-   "symbol": "METAx",
-   "name": "Meta xStock",
-   "isin": "CH1436219229",
-   "underlying": "META",
-   "underlyingIsin": "US30303M1027",
-   "yahoo": "META",
-   "assetClass": "TOKENIZED_STOCK",
-   "region": "US",
-   "dividends": "AUTO_DRIP",
-   "deployments": {
-    "OPTIMISM": "0x96702be57cd9777f835117a809c7124fe4ec989a",
-    "HYPERLIQUID": "0x96702be57cd9777f835117a809c7124fe4ec989a",
-    "SOLANA": "Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu",
-    "ARBITRUM": "0x96702be57cd9777f835117a809c7124fe4ec989a",
-    "BNB": "0x96702be57cd9777f835117a809c7124fe4ec989a"
-   },
-   "solanaMint": "Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu",
-   "evmPool": null,
-   "solanaLiquidityUsd": 894618,
-   "solanaVolume24hUsd": 1051498,
-   "solanaDex": "raydium",
-   "priceUsd": 653.26,
-   "fundamentals": {
-    "source": "SEC",
-    "epsTtm": 29.31,
-    "roePct": 27.63,
-    "epsGrowth5yPct": 18.41
-   },
-   "security": {
-    "source": "RugCheck",
-    "score": 82,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
+   "security": null
   },
   {
    "symbol": "HOODx",
@@ -209,17 +157,48 @@
    },
    "solanaMint": "XsvNBAYkrDRNhA7wPHQfX3ZUXZyZLdnCQDfHZ56bzpg",
    "evmPool": null,
-   "solanaLiquidityUsd": 880918,
-   "solanaVolume24hUsd": 163388,
+   "solanaLiquidityUsd": 887384,
+   "solanaVolume24hUsd": 142454,
    "solanaDex": "raydium",
-   "priceUsd": 68.77,
+   "priceUsd": 69.6,
    "fundamentals": {
     "source": "Yahoo",
     "epsTtm": 2.17,
-    "peTtm": 31.48,
+    "peTtm": 31.84,
     "roePct": 21.45,
     "epsGrowth5yPct": -16.4,
     "currency": "USD"
+   },
+   "security": null
+  },
+  {
+   "symbol": "METAx",
+   "name": "Meta xStock",
+   "isin": "CH1436219229",
+   "underlying": "META",
+   "underlyingIsin": "US30303M1027",
+   "yahoo": "META",
+   "assetClass": "TOKENIZED_STOCK",
+   "region": "US",
+   "dividends": "AUTO_DRIP",
+   "deployments": {
+    "OPTIMISM": "0x96702be57cd9777f835117a809c7124fe4ec989a",
+    "HYPERLIQUID": "0x96702be57cd9777f835117a809c7124fe4ec989a",
+    "SOLANA": "Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu",
+    "ARBITRUM": "0x96702be57cd9777f835117a809c7124fe4ec989a",
+    "BNB": "0x96702be57cd9777f835117a809c7124fe4ec989a"
+   },
+   "solanaMint": "Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu",
+   "evmPool": null,
+   "solanaLiquidityUsd": 884505,
+   "solanaVolume24hUsd": 617339,
+   "solanaDex": "raydium",
+   "priceUsd": 657.25,
+   "fundamentals": {
+    "source": "SEC",
+    "epsTtm": 29.31,
+    "roePct": 27.63,
+    "epsGrowth5yPct": 18.41
    },
    "security": {
     "source": "RugCheck",
@@ -229,6 +208,39 @@
     "mintAuthority": true,
     "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
    }
+  },
+  {
+   "symbol": "MSTRx",
+   "name": "MicroStrategy xStock",
+   "isin": "CH1436219633",
+   "underlying": "MSTR",
+   "underlyingIsin": "US5949724083",
+   "yahoo": "MSTR",
+   "assetClass": "TOKENIZED_STOCK",
+   "region": "US",
+   "dividends": "AUTO_DRIP",
+   "deployments": {
+    "ARBITRUM": "0xae2f842ef90c0d5213259ab82639d5bbf649b08e",
+    "SOLANA": "XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ",
+    "HYPERLIQUID": "0xae2f842ef90c0d5213259ab82639d5bbf649b08e",
+    "BNB": "0xae2f842ef90c0d5213259ab82639d5bbf649b08e",
+    "OPTIMISM": "0xae2f842ef90c0d5213259ab82639d5bbf649b08e"
+   },
+   "solanaMint": "XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ",
+   "evmPool": null,
+   "solanaLiquidityUsd": 750305,
+   "solanaVolume24hUsd": 460090,
+   "solanaDex": "raydium",
+   "priceUsd": 64.63,
+   "fundamentals": {
+    "source": "Yahoo",
+    "epsTtm": -52.33,
+    "peTtm": -1.24,
+    "roePct": -21.59,
+    "epsGrowth5yPct": 431.5,
+    "currency": "USD"
+   },
+   "security": null
   },
   {
    "symbol": "GLDx",
@@ -249,10 +261,10 @@
    },
    "solanaMint": "Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re",
    "evmPool": null,
-   "solanaLiquidityUsd": 615879,
-   "solanaVolume24hUsd": 440755,
+   "solanaLiquidityUsd": 618501,
+   "solanaVolume24hUsd": 465273,
    "solanaDex": "raydium",
-   "priceUsd": 345.47,
+   "priceUsd": 346.83,
    "fundamentals": null,
    "security": {
     "source": "RugCheck",
@@ -282,26 +294,19 @@
    },
    "solanaMint": "XsqE9cRRpzxcGKDXj1BJ7Xmg4GRhZoyY1KpmGSxAWT2",
    "evmPool": null,
-   "solanaLiquidityUsd": 429628,
-   "solanaVolume24hUsd": 43588,
+   "solanaLiquidityUsd": 427423,
+   "solanaVolume24hUsd": 146252,
    "solanaDex": "raydium",
-   "priceUsd": 292.86,
+   "priceUsd": 288.87,
    "fundamentals": {
     "source": "Yahoo",
     "epsTtm": 12.64,
-    "peTtm": 22.62,
+    "peTtm": 22.47,
     "roePct": null,
     "epsGrowth5yPct": 10.4,
     "currency": "USD"
    },
-   "security": {
-    "source": "RugCheck",
-    "score": 82,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
+   "security": null
   },
   {
    "symbol": "AMZNx",
@@ -322,24 +327,17 @@
    },
    "solanaMint": "Xs3eBt7uRfJX8QUs4suhyU8p2M6DoUDrJyWBa8LLZsg",
    "evmPool": null,
-   "solanaLiquidityUsd": 400114,
-   "solanaVolume24hUsd": 133272,
+   "solanaLiquidityUsd": 421869,
+   "solanaVolume24hUsd": 130442,
    "solanaDex": "raydium",
-   "priceUsd": 254.82,
+   "priceUsd": 256.47,
    "fundamentals": {
     "source": "SEC",
     "epsTtm": 12.37,
     "roePct": 21.97,
     "epsGrowth5yPct": 27.96
    },
-   "security": {
-    "source": "RugCheck",
-    "score": 82,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
+   "security": null
   },
   {
    "symbol": "MSFTx",
@@ -360,24 +358,17 @@
    },
    "solanaMint": "XspzcW1PRtgf6Wj92HCiZdjzKCyFekVD8P5Ueh3dRMX",
    "evmPool": null,
-   "solanaLiquidityUsd": 331415,
-   "solanaVolume24hUsd": 191086,
+   "solanaLiquidityUsd": 334849,
+   "solanaVolume24hUsd": 127061,
    "solanaDex": "raydium",
-   "priceUsd": 456.44,
+   "priceUsd": 463.69,
    "fundamentals": {
     "source": "SEC",
     "epsTtm": 19.15,
     "roePct": 30.31,
     "epsGrowth5yPct": 17.4
    },
-   "security": {
-    "source": "RugCheck",
-    "score": 83,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
+   "security": null
   },
   {
    "symbol": "GMEx",
@@ -398,14 +389,14 @@
    },
    "solanaMint": "Xsf9mBktVB9BSU5kf4nHxPq5hCBJ2j2ui3ecFGxPRGc",
    "evmPool": null,
-   "solanaLiquidityUsd": 295017,
-   "solanaVolume24hUsd": 34091,
+   "solanaLiquidityUsd": 289557,
+   "solanaVolume24hUsd": 40642,
    "solanaDex": "orca",
-   "priceUsd": 25.95,
+   "priceUsd": 25.58,
    "fundamentals": {
     "source": "Yahoo",
     "epsTtm": 1.56,
-    "peTtm": 16.58,
+    "peTtm": 16.47,
     "roePct": 15.79,
     "epsGrowth5yPct": 64.5,
     "currency": "USD"
@@ -438,26 +429,19 @@
    },
    "solanaMint": "XsgSaSvNSqLTtFuyWPBhK9196Xb9Bbdyjj4fH3cPJGo",
    "evmPool": null,
-   "solanaLiquidityUsd": 284686,
-   "solanaVolume24hUsd": 43190,
+   "solanaLiquidityUsd": 286782,
+   "solanaVolume24hUsd": 51550,
    "solanaDex": "raydium",
-   "priceUsd": 310.24,
+   "priceUsd": 314.23,
    "fundamentals": {
     "source": "Yahoo",
     "epsTtm": 8.25,
-    "peTtm": 37.42,
+    "peTtm": 37.6,
     "roePct": 44.25,
     "epsGrowth5yPct": 215.3,
     "currency": "USD"
    },
-   "security": {
-    "source": "RugCheck",
-    "score": 83,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
+   "security": null
   },
   {
    "symbol": "AAPLx",
@@ -478,52 +462,19 @@
    },
    "solanaMint": "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
    "evmPool": null,
-   "solanaLiquidityUsd": 260080,
-   "solanaVolume24hUsd": 67134,
+   "solanaLiquidityUsd": 260134,
+   "solanaVolume24hUsd": 58404,
    "solanaDex": "raydium",
-   "priceUsd": 349.46,
+   "priceUsd": 349.75,
    "fundamentals": {
     "source": "SEC",
     "epsTtm": 8.98,
     "roePct": 117.92,
     "epsGrowth5yPct": 9.87
    },
-   "security": null
-  },
-  {
-   "symbol": "MSTRx",
-   "name": "MicroStrategy xStock",
-   "isin": "CH1436219633",
-   "underlying": "MSTR",
-   "underlyingIsin": "US5949724083",
-   "yahoo": "MSTR",
-   "assetClass": "TOKENIZED_STOCK",
-   "region": "US",
-   "dividends": "AUTO_DRIP",
-   "deployments": {
-    "ARBITRUM": "0xae2f842ef90c0d5213259ab82639d5bbf649b08e",
-    "SOLANA": "XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ",
-    "HYPERLIQUID": "0xae2f842ef90c0d5213259ab82639d5bbf649b08e",
-    "BNB": "0xae2f842ef90c0d5213259ab82639d5bbf649b08e",
-    "OPTIMISM": "0xae2f842ef90c0d5213259ab82639d5bbf649b08e"
-   },
-   "solanaMint": "XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ",
-   "evmPool": null,
-   "solanaLiquidityUsd": 238671,
-   "solanaVolume24hUsd": 185073,
-   "solanaDex": "raydium",
-   "priceUsd": 64.76,
-   "fundamentals": {
-    "source": "Yahoo",
-    "epsTtm": -52.33,
-    "peTtm": -1.24,
-    "roePct": -21.59,
-    "epsGrowth5yPct": 431.5,
-    "currency": "USD"
-   },
    "security": {
     "source": "RugCheck",
-    "score": 81,
+    "score": 82,
     "freezeAuthority": true,
     "permanentControl": true,
     "mintAuthority": true,
@@ -549,19 +500,12 @@
    },
    "solanaMint": "Xs78JED6PFZxWc2wCEPspZW9kL3Se5J7L5TChKgsidH",
    "evmPool": null,
-   "solanaLiquidityUsd": 215836,
-   "solanaVolume24hUsd": 210286,
+   "solanaLiquidityUsd": 224285,
+   "solanaVolume24hUsd": 124901,
    "solanaDex": "raydium",
-   "priceUsd": 101.16,
+   "priceUsd": 101.42,
    "fundamentals": null,
-   "security": {
-    "source": "RugCheck",
-    "score": 83,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
+   "security": null
   },
   {
    "symbol": "SPYx",
@@ -582,10 +526,10 @@
    },
    "solanaMint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
    "evmPool": null,
-   "solanaLiquidityUsd": 204173,
-   "solanaVolume24hUsd": 2711329,
+   "solanaLiquidityUsd": 207034,
+   "solanaVolume24hUsd": 2299735,
    "solanaDex": "raydium",
-   "priceUsd": 725.067,
+   "priceUsd": 729.1,
    "fundamentals": null,
    "security": {
     "source": "RugCheck",
@@ -615,26 +559,19 @@
    },
    "solanaMint": "Xs7ZdzSHLU9ftNJsii5fCeJhoRWSC32SQGzGQtePxNu",
    "evmPool": null,
-   "solanaLiquidityUsd": 146638,
-   "solanaVolume24hUsd": 324788,
+   "solanaLiquidityUsd": 146862,
+   "solanaVolume24hUsd": 297414,
    "solanaDex": "orca",
-   "priceUsd": 98.024,
+   "priceUsd": 98.7,
    "fundamentals": {
     "source": "Yahoo",
     "epsTtm": -2.77,
-    "peTtm": -35.39,
+    "peTtm": -35.58,
     "roePct": -4.68,
     "epsGrowth5yPct": 67.4,
     "currency": "USD"
    },
-   "security": {
-    "source": "RugCheck",
-    "score": 82,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
+   "security": null
   },
   {
    "symbol": "SPCXx",
@@ -655,26 +592,19 @@
    },
    "solanaMint": "Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8",
    "evmPool": null,
-   "solanaLiquidityUsd": 127429,
-   "solanaVolume24hUsd": 481166,
+   "solanaLiquidityUsd": 128034,
+   "solanaVolume24hUsd": 378376,
    "solanaDex": "orca",
-   "priceUsd": 129.26,
+   "priceUsd": 130.19,
    "fundamentals": {
     "source": "Yahoo",
     "epsTtm": 0.24,
-    "peTtm": 538.71,
+    "peTtm": 534.17,
     "roePct": null,
     "epsGrowth5yPct": null,
     "currency": "USD"
    },
-   "security": {
-    "source": "RugCheck",
-    "score": 81,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
+   "security": null
   },
   {
    "symbol": "GOOGLx",
@@ -695,10 +625,10 @@
    },
    "solanaMint": "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
    "evmPool": null,
-   "solanaLiquidityUsd": 113122,
-   "solanaVolume24hUsd": 916381,
+   "solanaLiquidityUsd": 113917,
+   "solanaVolume24hUsd": 594139,
    "solanaDex": "orca",
-   "priceUsd": 289.31,
+   "priceUsd": 289.76,
    "fundamentals": {
     "source": "SEC",
     "epsTtm": 19.15,
@@ -733,14 +663,14 @@
    },
    "solanaMint": "XshPgPdXFRWB8tP1j82rebb2Q9rPgGX37RuqzohmArM",
    "evmPool": null,
-   "solanaLiquidityUsd": 98989,
-   "solanaVolume24hUsd": 92321,
+   "solanaLiquidityUsd": 101380,
+   "solanaVolume24hUsd": 72340,
    "solanaDex": "raydium",
-   "priceUsd": 55.25,
+   "priceUsd": 57.094,
    "fundamentals": {
     "source": "Yahoo",
     "epsTtm": -2.35,
-    "peTtm": -23.53,
+    "peTtm": -23.68,
     "roePct": -9.62,
     "epsGrowth5yPct": -32.7,
     "currency": "USD"
@@ -773,26 +703,19 @@
    },
    "solanaMint": "XsoBhf2ufR8fTyNSjqfU71DYGaE6Z3SUGAidpzriAA4",
    "evmPool": null,
-   "solanaLiquidityUsd": 95387,
-   "solanaVolume24hUsd": 220465,
+   "solanaLiquidityUsd": 96173,
+   "solanaVolume24hUsd": 216526,
    "solanaDex": "orca",
-   "priceUsd": 175.75,
+   "priceUsd": 179.41,
    "fundamentals": {
     "source": "Yahoo",
     "epsTtm": 1.49,
-    "peTtm": 118.42,
+    "peTtm": 119.17,
     "roePct": 40.91,
     "epsGrowth5yPct": 144.4,
     "currency": "USD"
    },
-   "security": {
-    "source": "RugCheck",
-    "score": 82,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
+   "security": null
   },
   {
    "symbol": "KOx",
@@ -813,26 +736,19 @@
    },
    "solanaMint": "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ",
    "evmPool": null,
-   "solanaLiquidityUsd": 81020,
-   "solanaVolume24hUsd": 7165,
+   "solanaLiquidityUsd": 81005,
+   "solanaVolume24hUsd": 7596,
    "solanaDex": "raydium",
-   "priceUsd": 98.26,
+   "priceUsd": 98.25,
    "fundamentals": {
     "source": "Yahoo",
     "epsTtm": 3.39,
-    "peTtm": 28.45,
+    "peTtm": 28.42,
     "roePct": 40.59,
     "epsGrowth5yPct": 8.3,
     "currency": "USD"
    },
-   "security": {
-    "source": "RugCheck",
-    "score": 83,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
+   "security": null
   },
   {
    "symbol": "BRK.Bx",
@@ -853,26 +769,19 @@
    },
    "solanaMint": "Xs6B6zawENwAbWVi7w92rjazLuAr5Az59qgWKcNb45x",
    "evmPool": null,
-   "solanaLiquidityUsd": 48345,
-   "solanaVolume24hUsd": 12497,
+   "solanaLiquidityUsd": 47908,
+   "solanaVolume24hUsd": 10726,
    "solanaDex": "raydium",
-   "priceUsd": 576.82,
+   "priceUsd": 576.91,
    "fundamentals": {
     "source": "Yahoo",
     "epsTtm": 35.73,
-    "peTtm": 16.16,
+    "peTtm": 16.13,
     "roePct": 10.57,
     "epsGrowth5yPct": -27.6,
     "currency": "USD"
    },
-   "security": {
-    "source": "RugCheck",
-    "score": 83,
-    "freezeAuthority": true,
-    "permanentControl": true,
-    "mintAuthority": true,
-    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
-   }
+   "security": null
   },
   {
    "symbol": "bCSPX",
