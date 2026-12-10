@@ -1,6 +1,6 @@
 {
  "source": "Yahoo Finance topHoldings",
- "generatedAt": "2026-12-07T20:00:03.397Z",
+ "generatedAt": "2026-12-10T09:59:20.378Z",
  "etfs": {
   "bCSPX": {
    "yahoo": "CSSPX.MI",
@@ -8,52 +8,52 @@
     {
      "symbol": "AAPL",
      "name": "Apple Inc",
-     "weightPct": 7.696
+     "weightPct": 8.151
     },
     {
      "symbol": "NVDA",
      "name": "NVIDIA Corp",
-     "weightPct": 7.578
+     "weightPct": 5.824
     },
     {
      "symbol": "MSFT",
      "name": "Microsoft Corp",
-     "weightPct": 5.93
+     "weightPct": 5.707
     },
     {
      "symbol": "AMZN",
      "name": "Amazon.com Inc",
-     "weightPct": 3.61
+     "weightPct": 4.007
     },
     {
      "symbol": "GOOGL",
      "name": "Alphabet Inc Class A",
-     "weightPct": 2.513
+     "weightPct": 2.732
     },
     {
      "symbol": "AVGO",
      "name": "Broadcom Inc",
-     "weightPct": 2.374
+     "weightPct": 2.434
     },
     {
      "symbol": "META",
      "name": "Meta Platforms Inc Class A",
-     "weightPct": 2.075
+     "weightPct": 2.204
     },
     {
      "symbol": "GOOG",
      "name": "Alphabet Inc Class C",
-     "weightPct": 2.024
-    },
-    {
-     "symbol": "LLY",
-     "name": "Eli Lilly and Co",
-     "weightPct": 1.736
+     "weightPct": 2.188
     },
     {
      "symbol": "TSLA",
      "name": "Tesla Inc",
-     "weightPct": 1.724
+     "weightPct": 1.84
+    },
+    {
+     "symbol": "LLY",
+     "name": "Eli Lilly and Co",
+     "weightPct": 1.76
     }
    ]
   },
