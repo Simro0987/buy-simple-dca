@@ -1,4 +1,5 @@
 import { nuplBandSk, nuplFromMvrv } from '@/lib/phase85/nupl';
+import { OrderExecutionBlock } from '@/components/phase9/OrderExecutionBlock';
 import { ADVISOR_ASSETS } from '@/lib/advisorAssets';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -59,6 +60,8 @@ interface Props {
   /** Phase 8.5 — crypto engine orders (min-buy consolidated) and budget */
   cryptoOrders?: Array<{ symbol: string; usd: number }> | null;
   cryptoBudgetUsd?: number | null;
+  /** Phase 9 — journal writer for real (non dry-run) API spot buys */
+  onApiTradeJournal?: (t: { orderSymbol: string; qty: number; priceUsd: number; totalUsd: number; note: string }) => Promise<void> | void;
   systemState: SystemState;
   market: MarketCache | null;
   transactions: AdvisorTransaction[];
@@ -123,6 +126,7 @@ const ROUTE_USED_NETWORKS: ReadonlySet<RouteNetworkId> = new Set<RouteNetworkId>
 export function AdvisorScreen({
   cryptoOrders,
   cryptoBudgetUsd,
+  onApiTradeJournal,
   systemState,
   market,
   transactions,
@@ -1236,6 +1240,17 @@ export function AdvisorScreen({
                       </span>
                     </div>
                   )}
+
+                  {/* Phase 9: long-term holding target + venue switcher (deep links by network / trade-only spot API) */}
+                  <OrderExecutionBlock
+                    symbol={order.asset.symbol}
+                    network={effNet}
+                    redirectedToSusds={order.redirectedToSusds}
+                    marketUsd={order.marketUsd}
+                    limitUsd={order.limitUsd}
+                    limitPriceUsd={order.limitPriceUsd}
+                    onJournal={onApiTradeJournal}
+                  />
 
                   {/* Phase 2 Curator: 3–5 best working non-KYC routes (lazy live quotes) */}
                   {!order.redirectedToSusds && ASSET_ROUTE_TOKENS[order.asset.symbol] && order.totalUsd > 0 && (

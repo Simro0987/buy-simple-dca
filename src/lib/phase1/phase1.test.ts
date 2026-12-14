@@ -236,7 +236,7 @@ describe('misc', () => {
   it('formatting max 2 decimals', () => {
     expect(fmtPct(26.29205, 2)).toBe('26.29 %');
     expect(fmtNum(1.23456, 5)).toBe('1.23');
-    expect(atrLimitDiscountPct(1000, 100000)).toBe(0.85);
+    expect(atrLimitDiscountPct(1000, 100000)).toBe(1.5); // Phase 9: 1.0 × ATR % (1.0 %) clamped to min 1.5 %
   });
   it('last known never 0', () => {
     expect(pickLiveOrLastKnown(0, { value: 1.3, ts: 0 }).value).toBe(1.3);

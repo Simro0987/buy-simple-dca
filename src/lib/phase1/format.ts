@@ -1,3 +1,4 @@
+import { atrLimitDepth } from '@/lib/phase9/atrLimit';
 // Phase 1 — UI number formatting: never more than 2 decimals.
 
 export function fmtNum(v: number | null | undefined, decimals = 2): string {
@@ -23,7 +24,7 @@ export function fmtUsd(v: number | null | undefined, decimals?: number): string 
 export const ATR_LIMIT_FACTOR = 0.85;
 export function atrLimitDiscountPct(atr14dUsd: number | null | undefined, priceUsd: number | null | undefined): number | null {
   if (!atr14dUsd || !priceUsd || atr14dUsd <= 0 || priceUsd <= 0) return null;
-  return Math.round(((ATR_LIMIT_FACTOR * atr14dUsd) / priceUsd) * 10000) / 100;
+  return atrLimitDepth(priceUsd, atr14dUsd)?.depthPct ?? null;
 }
 
 /** Small prices in plain decimal form (never scientific notation): 9.86e-7 → "$0.00000099". */

@@ -1,3 +1,8 @@
+import { registerXstockMints } from '@/lib/execution/tokens';
+import rwaUniverseBundled from '../../public/data/rwa-universe.json';
+
+// Phase 9: xStocks whitelist for Solana deep links from the Backed-registry universe file (bundled copy)
+registerXstockMints((rwaUniverseBundled as { tokens: Array<{ symbol: string; solanaMint: string | null }> }).tokens);
 import { usePhase8 } from '@/components/phase8/usePhase8';
 import { usePhase2 } from '@/components/phase2/usePhase2';
 import { WatchlistPanel } from '@/components/phase2/WatchlistPanel';
@@ -286,6 +291,11 @@ export default function Index() {
                 execution={advisor.execution}
                 cryptoOrders={p8.engine.cryptoAlloc}
                 cryptoBudgetUsd={p8.engine.cryptoUsd}
+                onApiTradeJournal={async (t) => {
+                  const sym = t.orderSymbol as Parameters<typeof advisor.recordMarketBuy>[0]['symbol'];
+                  await advisor.recordMarketBuy({ symbol: sym, quantity: t.qty, priceUsd: t.priceUsd, totalUsd: t.totalUsd, note: t.note });
+                  toast.success(`API obchod ${t.orderSymbol} zapísaný do Denníka.`);
+                }}
                 vault={advisor.vault}
                 sentinelSummary={advisor.sentinelSummary}
                 latestBriefing={advisor.latestBriefing}

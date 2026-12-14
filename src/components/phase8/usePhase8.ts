@@ -11,6 +11,8 @@ import { effectiveExposure, exposureLineSk, companyCapUsd, type StockPosition } 
 import { custodyClass, perAssetSplit, planCustodyMoves, splitByClass, walletCustody, type CustodyHolding } from '@/lib/phase8/custody';
 import type { WalletSyncSnapshot } from '@/lib/walletSync';
 import { allocateWithMinBuy, splitDepositCents } from '@/lib/phase85/budget';
+import { useMacroFeed } from '@/hooks/usePhase9Data';
+import { planDryPowder, planTrezorInflow, trezorRatio } from '@/lib/phase9/trezor';
 
 const RWA_CATEGORIES = new Set(['PROXY', 'VAULT_AMMO', 'VAULT_PERMANENT']);
 const NET_OF: Record<string, string> = { ARBITRUM_EOA: 'ARBITRUM', DEFI_SAVER_ARBITRUM: 'ARBITRUM', SOLANA: 'SOLANA', ETHEREUM_EOA: 'ETHEREUM', BTC_ADDRESS: 'BTC' };
@@ -20,6 +22,7 @@ export function usePhase8(a: Advisor, p1: ReturnType<typeof usePhase1>, p2: Retu
   const rwa = useRwaData();
   const breadth = useMarketBreadth();
   const prefs = usePhase8Prefs();
+  const macroFeed = useMacroFeed();
   const m = a.marketCache;
   const btcPx = m?.btc_price_usd ?? 0;
 
@@ -61,8 +64,14 @@ export function usePhase8(a: Advisor, p1: ReturnType<typeof usePhase1>, p2: Retu
     const mos = bestMos(ranked);
     const spxVs200Pct = macro ? ((macro.spxClose - macro.spxSma200) / macro.spxSma200) * 100 : null;
     const split = dualEngineSplit({ sBtc: a.cycle.sBtc, vix: macro?.vix ?? null, spxVs200Pct, bestMosPct: mos, btcOnly: a.btcOnly });
-    const budget = a.execution.effectiveDeployUsd;
-    // Phase 8.5: cent-exact budgets — crypto orders + RWA orders + Trezor = weekly deposit
+    const deposit = a.execution.effectiveDeployUsd;
+    // Phase 9: Dry Powder — S_BTC < 20 and Trezor above the emergency reserve → add a weekly draw of free Trezor
+    const vh = a.vault.holdings;
+    const susdsUsd = vh.find((v) => v.symbol === 'sUSDS')?.valueUsd ?? 0;
+    const goldUsd = vh.find((v) => v.symbol === 'GLDx')?.valueUsd ?? 0;
+    const dryPowder = planDryPowder({ sBtc: a.cycle.sBtc, susdsUsd, goldUsd, emergencyReserveUsd: a.systemState.cash_reserve_usd ?? 0 });
+    const budget = Math.round((deposit + dryPowder.drawUsd) * 100) / 100;
+    // Phase 8.5: cent-exact budgets — crypto orders + RWA orders + Trezor = weekly deposit (+ Phase 9 Dry Powder)
     const eb = splitDepositCents(budget, split);
     const cryptoOrders = a.execution.orders
       .filter((o) => o.totalUsd > 0 && !RWA_CATEGORIES.has(o.asset.category))
@@ -99,14 +108,22 @@ export function usePhase8(a: Advisor, p1: ReturnType<typeof usePhase1>, p2: Retu
     const rwaSignalsSk = macro
       ? `S&P 500 ${spxVs200Pct! >= 0 ? '+' : ''}${spxVs200Pct!.toFixed(1)} % vs 200D · VIX ${macro.vix.toFixed(1)} · najlepšia MoS ${mos === null ? '—' : `${mos.toFixed(0)} %`} · ${p1.smartTiming.nyseOpen ? 'NYSE otvorená' : 'NYSE zatvorená'}`
       : 'S&P 500 / VIX — (dátový súbor nedostupný)';
+    const ratio = trezorRatio(macroFeed);
+    const trezorUsd = Math.round((eb.trezorUsd + rwaRest) * 100) / 100;
+    const trezorPlan = planTrezorInflow(trezorUsd, { susdsUsd, goldUsd }, ratio);
     return {
       split,
+      depositUsd: deposit,
+      dryPowder,
+      trezorRatio: ratio,
+      trezorPlan,
+      macroFeedAsOf: macroFeed?.us10y?.asOf ?? null,
       budget,
       cryptoUsd: eb.cryptoUsd,
       rwaUsd: eb.rwaUsd,
       rwaToBtcUsd: 0,
       cryptoAlloc,
-      trezorUsd: Math.round((eb.trezorUsd + rwaRest) * 100) / 100,
+      trezorUsd,
       redirectUsd: rwaRest,
       lines,
       cryptoSignalsSk,
@@ -115,7 +132,7 @@ export function usePhase8(a: Advisor, p1: ReturnType<typeof usePhase1>, p2: Retu
       universeCount: rwa.universe?.tokens.length ?? 0,
       rankedCount: ranked.length,
     };
-  }, [rwa, a.cycle.sBtc, a.btcOnly, a.execution.effectiveDeployUsd, p1.smartTiming, p1.gate, totals, breadth, m]);
+  }, [rwa, a.cycle.sBtc, a.btcOnly, a.execution.effectiveDeployUsd, p1.smartTiming, p1.gate, totals, breadth, m, macroFeed, a.vault.holdings, a.systemState.cash_reserve_usd]);
 
   const custody = useMemo(() => {
     const px = new Map<string, number>();

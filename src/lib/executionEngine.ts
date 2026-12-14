@@ -1,4 +1,5 @@
 import type { AdvisorAssetDef, AdvisorSymbol, AssetNetwork, MarketCache } from '@/lib/advisorAssets';
+import { atrLimitDepth } from '@/lib/phase9/atrLimit';
 import type { CycleEvaluationResult } from '@/lib/cycleEngine';
 import type { ScoringEngineResult } from '@/lib/scoringEngine';
 
@@ -231,9 +232,10 @@ export function buildWeeklyExecutionPlan(
         limitNoteSk = 'BTC 7D < -10 % → 30 % Market / 70 % 7D Limit';
       }
       if (atr14dUsd !== null && atr14dUsd > 0 && spotPriceUsd > 0) {
-        limitPriceUsd = Number(
-          Math.max(0.0001, spotPriceUsd - 0.85 * atr14dUsd).toFixed(spotPriceUsd >= 100 ? 2 : 4),
-        );
+        // Phase 9: depth from 14D ATR % (1.0 × ATR%, clamp 1.5–15 %) — higher ATR → deeper below spot
+        const atrLim = atrLimitDepth(spotPriceUsd, atr14dUsd);
+        limitPriceUsd = atrLim ? atrLim.limitPriceUsd : null;
+        if (atrLim) limitNoteSk = `${limitNoteSk.replace(' (cena − 0.85× ATR)', '')} · ATR ${atrLim.atrPct.toFixed(2)} % → limit −${atrLim.depthPct.toFixed(2)} %`;
       } else {
         marketSplitPct = 100;
         limitSplitPct = 0;
