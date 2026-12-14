@@ -29,7 +29,7 @@ export function AppHeader({ now, totalValue, isFetching, onRefresh }: AppHeaderP
     : 'Načítavam...';
 
   return (
-    <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#050505]/90 backdrop-blur-xl">
+    <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#000000]/90 backdrop-blur-xl">
       <div className="max-w-lg mx-auto px-4 py-3 md:pl-[52px] space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">

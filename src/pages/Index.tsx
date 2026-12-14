@@ -1,3 +1,6 @@
+import { AnalysisTab } from '@/components/phase10/AnalysisTab';
+import { ThesisPanel, AdvisorThesisStrip } from '@/components/phase10/ThesisPanel';
+import { JournalPhase10, StressTestLine } from '@/components/phase10/JournalPhase10';
 import { registerXstockMints } from '@/lib/execution/tokens';
 import rwaUniverseBundled from '../../public/data/rwa-universe.json';
 
@@ -12,6 +15,7 @@ import {
   Activity,
   Bot,
   Briefcase,
+  ScanSearch,
   ClipboardList,
   Loader2,
   LogOut,
@@ -113,6 +117,7 @@ export default function Index() {
     vault: 'Portfólio',
     journal: 'Limity & Denník',
     agents: 'AI Agenti',
+    analysis: 'Analýza',
   };
 
   return (
@@ -143,7 +148,7 @@ export default function Index() {
         }`}
       >
         {/* Clean Sticky Glass Top Bar */}
-        <header className="sticky top-0 z-30 bg-[#050811]/82 backdrop-blur-xl border-b border-white/[0.07]">
+        <header className="sticky top-0 z-30 bg-[#000000]/82 backdrop-blur-xl border-b border-white/[0.07]">
           <div className="max-w-xl lg:max-w-[1220px] mx-auto px-4 py-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
@@ -328,6 +333,7 @@ export default function Index() {
             )}
 
             {activeTab === 'advisor' && <LeverageModule advisor={advisor} p1={p1} />}
+            {activeTab === 'advisor' && <StressTestLine advisor={advisor} p1={p1} p8={p8} />}
 
             {activeTab === 'portfolio' && (
               <UnifiedPortfolioPanel advisor={advisor} p2={p2} p8={p8} onOpenStakingModal={(sym) => setStakingSymbol(sym)} />
@@ -403,6 +409,11 @@ export default function Index() {
               />
             )}
 
+
+            {activeTab === 'analysis' && <AnalysisTab advisor={advisor} p8={p8} />}
+            {activeTab === 'portfolio' && <ThesisPanel advisor={advisor} p8={p8} />}
+            {activeTab === 'advisor' && <AdvisorThesisStrip advisor={advisor} p8={p8} />}
+            {activeTab === 'journal' && <JournalPhase10 advisor={advisor} p1={p1} p8={p8} />}
 
             {activeTab === 'journal' && (
               <LimitsJournalScreen
@@ -503,20 +514,21 @@ export default function Index() {
         aria-label="Hlavná navigácia"
         className="lg:hidden fixed bottom-2 inset-x-3 z-40 rounded-2xl bg-[#0C1220]/90 backdrop-blur-xl border border-white/[0.09] shadow-[0_8px_32px_rgba(0,0,0,0.55)] nav-safe-bottom"
       >
-        <div className="max-w-xl mx-auto grid grid-cols-3 px-2 py-1.5">
+        <div className="max-w-xl mx-auto grid grid-cols-4 px-1.5 py-1.5">
           {(
             [
               { id: 'advisor', label: 'Advisor', icon: Activity, badge: null, badgeTone: 'purple' },
               {
                 id: 'portfolio',
-                label: 'Jednotné Portfólio',
+                label: 'Portfólio',
                 icon: Briefcase,
                 badge: advisor.portfolio.rotationTriggers.filter((t) => t.severity === 'ACTION').length || (bridgeReady ? '!' : null),
                 badgeTone: 'purple',
               },
+              { id: 'analysis', label: 'Analýza', icon: ScanSearch, badge: null, badgeTone: 'purple' },
               {
                 id: 'journal',
-                label: 'Limity & Denník',
+                label: 'Denník',
                 icon: ClipboardList,
                 badge: expiredLimitsCount > 0 ? expiredLimitsCount : openLimitsCount || null,
                 badgeTone: expiredLimitsCount > 0 ? 'red' : 'purple',

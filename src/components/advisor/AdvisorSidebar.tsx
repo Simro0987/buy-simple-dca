@@ -8,12 +8,13 @@ import {
   ClipboardList,
   LogOut,
   RefreshCw,
+  ScanSearch,
   Settings2,
   Vault,
   X,
 } from 'lucide-react';
 
-export type WorkspaceTab = 'advisor' | 'portfolio' | 'vault' | 'journal' | 'agents';
+export type WorkspaceTab = 'advisor' | 'portfolio' | 'vault' | 'journal' | 'agents' | 'analysis';
 
 interface Props {
   activeTab: WorkspaceTab;
@@ -76,6 +77,7 @@ export function AdvisorSidebar({
       badge: rotationBadgeCount > 0 ? rotationBadgeCount : vaultBridgeReady ? '!' : null,
       badgeTone: 'violet',
     },
+    { id: 'analysis', label: 'Analýza', icon: ScanSearch, badge: null, badgeTone: 'emerald' },
     {
       id: 'journal',
       label: 'Limity & Denník',
