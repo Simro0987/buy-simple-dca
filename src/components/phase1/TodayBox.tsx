@@ -1,3 +1,4 @@
+import { Phase9TodayExtras } from '@/components/phase9/Phase9TodayExtras';
 import { AlertTriangle, CalendarClock, Droplets, Target, Timer } from 'lucide-react';
 import { CopyPill } from '@/components/advisor/TerminalPrimitives';
 import { LOSS_LOCK_BADGE_SK } from '@/lib/phase6/profitDrip';
@@ -139,6 +140,8 @@ export function TodayBox({ advisor, p1, p8 }: { advisor: Advisor; p1: ReturnType
           )}
         </section>
       )}
+
+      <Phase9TodayExtras advisor={advisor} p1={p1} />
 
       <div
         data-testid="smart-timing"

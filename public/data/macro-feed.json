@@ -1,0 +1,36 @@
+{
+ "source": "Yahoo Finance chart (^TNX US10Y, DX-Y.NYB DXY, ^VIX, ^GSPC), daily close",
+ "generatedAt": "2026-12-14T10:42:46.439Z",
+ "us10y": {
+  "value": 4.883,
+  "value1mAgo": 4.998,
+  "change1m": -0.115,
+  "change1mPct": -2.301,
+  "sma50": 5.041,
+  "asOf": "2026-12-11"
+ },
+ "dxy": {
+  "value": 105.77,
+  "value1mAgo": 103.17,
+  "change1m": 2.6,
+  "change1mPct": 2.52,
+  "sma50": 103.054,
+  "asOf": "2026-12-14"
+ },
+ "vix": {
+  "value": 23.84,
+  "value1mAgo": 19.3,
+  "change1m": 4.54,
+  "change1mPct": 23.523,
+  "sma50": 20.796,
+  "asOf": "2026-12-14"
+ },
+ "spx": {
+  "value": 7066.17,
+  "value1mAgo": 7619.38,
+  "change1m": -553.21,
+  "change1mPct": -7.261,
+  "sma50": 7509.676,
+  "asOf": "2026-12-11"
+ }
+}

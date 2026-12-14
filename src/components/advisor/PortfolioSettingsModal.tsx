@@ -1,3 +1,4 @@
+import { ExecutionSettingsSection } from '@/components/phase9/ExecutionSettingsSection';
 import { CustodyTagSelect, Phase8WalletPrefs } from '@/components/phase8/Phase8WalletPrefs';
 import { JsonBackupSection } from '@/components/phase1/JsonBackupSection';
 import { useEffect, useState } from 'react';
@@ -357,6 +358,11 @@ export function PortfolioSettingsModal({
 
         {/* Phase 1: 1-click JSON backup (always visible) */}
         <JsonBackupSection />
+
+        {/* Phase 9: Execution router settings (local encrypted trade-only keys, dry-run, caps, venues) */}
+        <div className="mt-4">
+          <ExecutionSettingsSection />
+        </div>
 
         {/* ================================================================ */}
         {/* TAB 1: BEZPEČNOSŤ & API KĽÚČE (DUAL AI PROVIDERS + TELEGRAM)      */}

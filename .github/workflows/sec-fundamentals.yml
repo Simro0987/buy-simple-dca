@@ -2,6 +2,7 @@
 #  · Mondays: SEC EDGAR XBRL fundamentals → public/fundamentals/xstocks.json
 #  · Weekdays after the US close: RWA universe (xStocks registry + DexScreener liquidity + RugCheck + SEC/Yahoo
 #    fundamentals), ETF Top-10 holdings (look-through) and VIX / S&P 500 vs 200D → public/data/*.json
+#  · Phase 9: same weekday run also writes public/data/macro-feed.json (US10Y, DXY, VIX, S&P 500 + 1M trend)
 # The app reads the files from raw.githubusercontent.com (CORS *) with the bundled copy as fallback; a failed fetch
 # never overwrites the last good file.
 name: sec-fundamentals
@@ -29,6 +30,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || github.event.schedule == '45 21 * * 1-5'
         continue-on-error: true
         run: node scripts/fetch-rwa-data.mjs
+      - name: Fetch macro feed (US10Y / DXY / VIX / S&P 500)
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '45 21 * * 1-5'
+        continue-on-error: true
+        run: node scripts/fetch-macro-feed.mjs
       - name: Commit when changed
         run: |
           if git diff --quiet -- public/fundamentals public/data; then echo "no change"; exit 0; fi

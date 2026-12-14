@@ -1,3 +1,4 @@
+import { OrderExecutionBlock } from '@/components/phase9/OrderExecutionBlock';
 import { Cpu, Landmark, Vault } from 'lucide-react';
 import { CopyPill } from '@/components/advisor/TerminalPrimitives';
 import { fmtUsd } from '@/lib/phase1/format';
@@ -42,6 +43,15 @@ export function DualEngineCard({ p8 }: { p8: ReturnType<typeof usePhase8> }) {
           </span>
         ))}
       </div>
+      {e.dryPowder?.active && (
+        <p data-testid="dry-powder" className="text-[11px] font-semibold text-cyan-200 leading-snug break-words data-value">
+          + Dry Powder z Trezoru: {fmtUsd(e.dryPowder.drawUsd, 2)}
+          <span className="block text-[10px] font-normal text-zinc-400">
+            {e.dryPowder.noteSk} sUSDS {fmtUsd(e.dryPowder.fromSusdsUsd, 2)}
+            {e.dryPowder.fromGoldUsd > 0 ? ` · zlato ${fmtUsd(e.dryPowder.fromGoldUsd, 2)}` : ''} · vklad {fmtUsd(e.depositUsd, 2)} + Dry Powder = {fmtUsd(e.budget, 2)}
+          </span>
+        </p>
+      )}
       {s.reasonsSk.map((r) => (
         <p key={r} className="text-[10px] text-zinc-300 leading-snug break-words">• {r}</p>
       ))}
@@ -62,6 +72,9 @@ export function DualEngineCard({ p8 }: { p8: ReturnType<typeof usePhase8> }) {
             </div>
           );
         })}
+        {e.cryptoAlloc.slice(0, 5).map((c) => (
+          <OrderExecutionBlock key={`x-${c.symbol}`} compact symbol={c.symbol} network={c.net} marketUsd={c.usd} limitUsd={0} limitPriceUsd={null} />
+        ))}
       </div>
 
       <div data-testid="engine-rwa" className="space-y-1">
@@ -88,14 +101,28 @@ export function DualEngineCard({ p8 }: { p8: ReturnType<typeof usePhase8> }) {
             <p className="text-[10px] text-zinc-300 leading-snug break-words data-value">{l.reasonSk}</p>
             <p className="text-[10px] text-zinc-500 leading-snug break-words">{l.badgesSk}</p>
             {l.capNoteSk && <p className="text-[10px] text-amber-300 leading-snug break-words">{l.capNoteSk}</p>}
+            <OrderExecutionBlock compact symbol={l.symbol} network={/arbitrum/i.test(l.chainSk) ? 'ARBITRUM' : 'SOLANA'} marketUsd={l.usd} limitUsd={0} limitPriceUsd={null} />
           </div>
         ))}
       </div>
 
       {e.trezorUsd >= 0.01 && (
         <p data-testid="engine-trezor" className="text-[11px] text-violet-200 flex items-center gap-1.5 data-value">
-          <Vault className="w-3.5 h-3.5 shrink-0" /> 80/20 Trezor (sUSDS + zlato): {fmtUsd(e.trezorUsd, 2)}
+          <Vault className="w-3.5 h-3.5 shrink-0" /> Trezor (sUSDS + zlato): {fmtUsd(e.trezorUsd, 2)}
         </p>
+      )}
+      {e.trezorRatio && (
+        <div data-testid="trezor-ratio" className="text-[10px] text-violet-200/90 leading-snug break-words data-value space-y-0.5">
+          <p>
+            Makro pomer Trezoru: sUSDS {e.trezorRatio.susdsPct} % · zlato {e.trezorRatio.goldPct} % (PAXG / XAUT0 Arbitrum, GLDx Solana)
+          </p>
+          {e.trezorUsd >= 0.01 && (
+            <p>
+              Nový prítok: sUSDS {fmtUsd(e.trezorPlan.toSusdsUsd, 2)} · zlato {fmtUsd(e.trezorPlan.toGoldUsd, 2)}
+            </p>
+          )}
+          <p className="text-zinc-500">{e.trezorRatio.reasonSk} {e.trezorPlan.noteSk}</p>
+        </div>
       )}
       <p className="text-[9px] text-zinc-600 leading-snug break-words">
         Dáta: VIX / S&P {e.macroAsOf ?? '—'} · RWA univerzum {e.universeCount} tokenov (xStocks, likvidita DexScreener, RugCheck) · len spot, bez perpov.
