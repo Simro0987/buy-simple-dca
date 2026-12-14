@@ -292,3 +292,51 @@
   .text-neon-cyan    { color: #00E5FF; }
   .text-neon-gold    { color: #FFB800; }
 }
+
+/* ── Phase 10 — unified OLED design system (web overview + app, 390 px) ─────────────────────────────── */
+:root {
+  --oled-bg: #000000;
+  --oled-card: rgba(14, 16, 20, 0.72);
+  --oled-border: rgba(255, 255, 255, 0.08);
+  --sem-green: #34d399;
+  --sem-yellow: #fbbf24;
+  --sem-red: #fb7185;
+  --sem-info: #38bdf8;
+}
+html,
+body,
+#root {
+  background-color: var(--oled-bg) !important;
+}
+body {
+  background-image: none !important;
+}
+/* tabular numbers for prices, %, HF, WACB, amounts */
+.data-value,
+.tabular,
+[data-numeric] {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+.oled-card {
+  background: var(--oled-card);
+  border: 1px solid var(--oled-border);
+  border-radius: 1rem;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+/* existing card classes → OLED glass */
+.obsidian-card {
+  background: var(--oled-card) !important;
+  border-color: var(--oled-border) !important;
+  backdrop-filter: blur(14px);
+}
+.obsidian-tile {
+  background: rgba(255, 255, 255, 0.025) !important;
+}
+/* value heatmap (0 cold → 100 hot) */
+.heat-0 { color: #38bdf8; }
+.heat-1 { color: #34d399; }
+.heat-2 { color: #fbbf24; }
+.heat-3 { color: #fb923c; }
+.heat-4 { color: #fb7185; }

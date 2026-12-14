@@ -290,5 +290,5 @@ export function usePhase1(a: Advisor) {
     return out;
   }, [levBoxInputs, leverageBoxes, aaveAccount, liveAave, liveWstEth, kaminoBorrow, a.leverage.aaveUsdcBorrowApy, a.cycle.sBtc, kamino.position]);
 
-  return { leverageDca, kaminoLive, gate, smartTiming, kaminoBorrow, leverageBoxes, nearLiq, borrowBrake, today, snowball, batches, buyTimer, profitDrip, aaveAccount, loanShift };
+  return { levBoxInputs, leverageDca, kaminoLive, gate, smartTiming, kaminoBorrow, leverageBoxes, nearLiq, borrowBrake, today, snowball, batches, buyTimer, profitDrip, aaveAccount, loanShift };
 }

@@ -34,6 +34,9 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || github.event.schedule == '45 21 * * 1-5'
         continue-on-error: true
         run: node scripts/fetch-macro-feed.mjs
+      - name: Fetch analysis fundamentals (FCF / debt / ROE / quarterly, crypto DefiLlama + CoinGecko)
+        continue-on-error: true
+        run: node scripts/fetch-analysis-fundamentals.mjs
       - name: Commit when changed
         run: |
           if git diff --quiet -- public/fundamentals public/data; then echo "no change"; exit 0; fi

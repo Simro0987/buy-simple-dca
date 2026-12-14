@@ -10,7 +10,7 @@ const NotFound = () => {
   }, [location.pathname]);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#050505] p-6">
+    <div className="flex min-h-screen items-center justify-center bg-[#000000] p-6">
       <Bento className="p-8 text-center max-w-sm">
         <Money size="xl" className="block mb-2">404</Money>
         <Label className="mb-4 block">Stránka neexistuje</Label>

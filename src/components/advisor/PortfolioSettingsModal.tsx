@@ -1,3 +1,4 @@
+import { AutopilotNotifySettings } from '@/components/phase10/AutopilotNotifySettings';
 import { ExecutionSettingsSection } from '@/components/phase9/ExecutionSettingsSection';
 import { CustodyTagSelect, Phase8WalletPrefs } from '@/components/phase8/Phase8WalletPrefs';
 import { JsonBackupSection } from '@/components/phase1/JsonBackupSection';
@@ -362,6 +363,9 @@ export function PortfolioSettingsModal({
         {/* Phase 9: Execution router settings (local encrypted trade-only keys, dry-run, caps, venues) */}
         <div className="mt-4">
           <ExecutionSettingsSection />
+        </div>
+        <div className="mt-4">
+          <AutopilotNotifySettings />
         </div>
 
         {/* ================================================================ */}

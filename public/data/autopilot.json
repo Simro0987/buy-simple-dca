@@ -1,0 +1,35 @@
+{
+ "generatedAt": "2026-12-14T11:24:31.755Z",
+ "command": "⚡ ROZKAZ: KÚP DNES / UPRAV.",
+ "level": "BUY",
+ "detailsSk": [
+  "COINx: téza zlomená — karanténa, predaj najskôr o 48 h.",
+  "Príležitosti: GOOGLx, NVDAx.",
+  "S_BTC 4.2."
+ ],
+ "buyTarget": "GOOGLx",
+ "redirected": false,
+ "quarantine": {
+  "COINx": "2026-12-14T11:24:27.105Z"
+ },
+ "public": {
+  "btcPriceUsd": 46815.51,
+  "sBtcProxy": 4.2,
+  "usdcUsd": 0.99974,
+  "usdsUsd": 0.9998453856175816,
+  "susdsUsd": 1.119685462270777,
+  "vix": 23.84,
+  "us10y": 4.883,
+  "opportunities": [
+   {
+    "symbol": "GOOGLx",
+    "score": 50.206586963492285
+   },
+   {
+    "symbol": "NVDAx",
+    "score": 43.14103843679996
+   }
+  ]
+ },
+ "note": "Public data only. sBtcProxy is a public-data cycle proxy, not the in-app S_BTC."
+}

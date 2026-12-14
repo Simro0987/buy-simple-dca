@@ -18,7 +18,7 @@ export default function AuthPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#050811] flex items-center justify-center">
+      <div className="min-h-screen bg-[#000000] flex items-center justify-center">
         <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
       </div>
     );
