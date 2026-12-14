@@ -4,6 +4,7 @@ import { LOSS_LOCK_BADGE_SK } from '@/lib/phase6/profitDrip';
 import type { Advisor } from './usePhase1';
 import type { usePhase1 } from './usePhase1';
 import { fmtPct, fmtUsd } from '@/lib/phase1/format';
+import { buildTodayVerdict } from '@/lib/phase1/today';
 import { DualEngineCard } from '@/components/phase8/DualEngineCard';
 import type { usePhase8 } from '@/components/phase8/usePhase8';
 
@@ -15,7 +16,23 @@ const TONE: Record<string, string> = {
 };
 
 export function TodayBox({ advisor, p1, p8 }: { advisor: Advisor; p1: ReturnType<typeof usePhase1>; p8?: ReturnType<typeof usePhase8> }) {
-  const { today, smartTiming, nearLiq, buyTimer, profitDrip } = p1;
+  const today = p8
+    ? buildTodayVerdict({
+        gateOpen: p1.gate.open,
+        gateEvaluated: p1.gate.evaluated,
+        sBtc: advisor.cycle.sBtc,
+        zoneTitleSk: advisor.cycle.zone.titleSk,
+        weeklyBudgetUsd: advisor.execution.effectiveDeployUsd,
+        cryptoBudgetUsd: p8.engine.cryptoUsd,
+        mstrxReasonSk: advisor.scoring.mstrx?.reasonSk ?? null,
+        smartTimingWait: !p1.smartTiming.nyseOpen,
+        nearLiquidation: p1.nearLiq.length > 0,
+        borrowBrake: p1.borrowBrake,
+        rotationsCount: advisor.portfolio.rotationTriggers.filter((t) => t.severity === 'ACTION').length,
+        btcOnly: advisor.btcOnly,
+      })
+    : p1.today;
+  const { smartTiming, nearLiq, buyTimer, profitDrip } = p1;
   const timerTone =
     buyTimer.state === 'BUY_NOW'
       ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
@@ -73,7 +90,7 @@ export function TodayBox({ advisor, p1, p8 }: { advisor: Advisor; p1: ReturnType
             </li>
           ))}
         </ul>
-        {p8 && <DualEngineCard advisor={advisor} p8={p8} />}
+        {p8 && <DualEngineCard p8={p8} />}
         <div data-testid="buy-timer" className={`rounded-xl border px-2.5 py-2 space-y-0.5 ${timerTone}`}>
           <p data-testid="buy-timer-state" className="text-xs font-bold leading-snug flex items-start gap-1.5">
             <Timer className="w-3.5 h-3.5 shrink-0 mt-0.5" /> {buyTimer.headlineSk}

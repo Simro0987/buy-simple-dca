@@ -6,10 +6,13 @@ import { useMarketBreadth } from '@/hooks/useMarketBreadth';
 import { usePhase8Prefs, useRwaData } from '@/hooks/usePhase8Data';
 import { dualEngineSplit } from '@/lib/phase8/dualEngine';
 import { bestMos, planRwaBuys, rankRwa } from '@/lib/phase8/rwaEngine';
+import { buildRwaWatchRows } from '@/lib/phase85/rwaWatch';
 import { effectiveExposure, exposureLineSk, companyCapUsd, type StockPosition } from '@/lib/phase8/etfLookThrough';
 import { custodyClass, perAssetSplit, planCustodyMoves, splitByClass, walletCustody, type CustodyHolding } from '@/lib/phase8/custody';
 import type { WalletSyncSnapshot } from '@/lib/walletSync';
+import { allocateWithMinBuy, splitDepositCents } from '@/lib/phase85/budget';
 
+const RWA_CATEGORIES = new Set(['PROXY', 'VAULT_AMMO', 'VAULT_PERMANENT']);
 const NET_OF: Record<string, string> = { ARBITRUM_EOA: 'ARBITRUM', DEFI_SAVER_ARBITRUM: 'ARBITRUM', SOLANA: 'SOLANA', ETHEREUM_EOA: 'ETHEREUM', BTC_ADDRESS: 'BTC' };
 
 /** Phase 8 view models: dual engine, RWA buy lines, ETF look-through, Cold/Hot custody. Pure / memoized. */
@@ -59,13 +62,22 @@ export function usePhase8(a: Advisor, p1: ReturnType<typeof usePhase1>, p2: Retu
     const spxVs200Pct = macro ? ((macro.spxClose - macro.spxSma200) / macro.spxSma200) * 100 : null;
     const split = dualEngineSplit({ sBtc: a.cycle.sBtc, vix: macro?.vix ?? null, spxVs200Pct, bestMosPct: mos, btcOnly: a.btcOnly });
     const budget = a.execution.effectiveDeployUsd;
-    const usd = (f: number) => Math.round(budget * f * 100) / 100;
-    const rwaUsd = usd(split.rwaStocks);
+    // Phase 8.5: cent-exact budgets — crypto orders + RWA orders + Trezor = weekly deposit
+    const eb = splitDepositCents(budget, split);
+    const cryptoOrders = a.execution.orders
+      .filter((o) => o.totalUsd > 0 && !RWA_CATEGORIES.has(o.asset.category))
+      .map((o) => ({ symbol: o.asset.symbol, weightUsd: o.totalUsd, net: o.asset.network as string }))
+      .sort((x, y) => y.weightUsd - x.weightUsd);
+    const cryptoAlloc = allocateWithMinBuy(eb.cryptoUsd, cryptoOrders.length ? cryptoOrders : [{ symbol: 'BTC', weightUsd: 1 }]).map((al) => ({
+      symbol: al.symbol,
+      usd: al.usd,
+      net: cryptoOrders.find((c) => c.symbol === al.symbol)?.net ?? 'ARBITRUM',
+    }));
     const lines = planRwaBuys({
       tokens: rwa.universe?.tokens ?? [],
       livePx: rwa.livePx,
       macro,
-      budgetUsd: rwaUsd,
+      budgetUsd: eb.rwaUsd,
       nyseOpen: p1.smartTiming.nyseOpen,
       nyseMessageSk: p1.smartTiming.messageSk,
       positions: totals.stockPositions,
@@ -74,8 +86,7 @@ export function usePhase8(a: Advisor, p1: ReturnType<typeof usePhase1>, p2: Retu
       totalUsd: totals.total,
     });
     const planned = lines.reduce((s, l) => s + l.usd, 0);
-    const rawRedirect = rwaUsd - planned;
-    const redirectUsd = rawRedirect >= 0.05 ? Math.round(rawRedirect * 100) / 100 : 0; // cent flooring residue is not a redirect
+    const rwaRest = Math.max(0, Math.round((eb.rwaUsd - planned) * 100) / 100);
     const b = m?.payload?.assets?.BTC;
     const cryptoSignalsSk = [
       `S_BTC ${a.cycle.sBtc.toFixed(1)}`,
@@ -91,11 +102,12 @@ export function usePhase8(a: Advisor, p1: ReturnType<typeof usePhase1>, p2: Retu
     return {
       split,
       budget,
-      cryptoUsd: usd(split.crypto),
-      rwaUsd,
-      rwaToBtcUsd: usd(split.rwaToBtc),
-      trezorUsd: Math.round((usd(split.trezor) + redirectUsd) * 100) / 100,
-      redirectUsd,
+      cryptoUsd: eb.cryptoUsd,
+      rwaUsd: eb.rwaUsd,
+      rwaToBtcUsd: 0,
+      cryptoAlloc,
+      trezorUsd: Math.round((eb.trezorUsd + rwaRest) * 100) / 100,
+      redirectUsd: rwaRest,
       lines,
       cryptoSignalsSk,
       rwaSignalsSk,
@@ -136,5 +148,7 @@ export function usePhase8(a: Advisor, p1: ReturnType<typeof usePhase1>, p2: Retu
     return { holdings, coldUsd: cold, hotUsd: hot, classes: splitByClass(holdings), perAsset: perAssetSplit(holdings).slice(0, 8), ...moves };
   }, [positions, a.userWallets, prefs.custody, btcPx, p1.kaminoLive]);
 
-  return { engine, exposure, custody, totals, dataAsOf: rwa.universe?.generatedAt ?? null };
+  const rwaWatch = useMemo(() => buildRwaWatchRows(rwa.universe?.tokens ?? [], rwa.livePx, rwa.macro), [rwa.universe, rwa.livePx, rwa.macro]);
+
+  return { rwaWatch, engine, exposure, custody, totals, dataAsOf: rwa.universe?.generatedAt ?? null };
 }

@@ -12,7 +12,7 @@ const CRYPTO_VENUE: Record<string, [string, string]> = {
 };
 
 /** Phase 8 — "ČO ROBIŤ DNES" dual engine: Krypto vs RWA split + concrete buy lines. */
-export function DualEngineCard({ advisor, p8 }: { advisor: Advisor; p8: ReturnType<typeof usePhase8> }) {
+export function DualEngineCard({ p8 }: { p8: ReturnType<typeof usePhase8> }) {
   const e = p8.engine;
   const s = e.split;
   const seg = [
@@ -21,15 +21,6 @@ export function DualEngineCard({ advisor, p8 }: { advisor: Advisor; p8: ReturnTy
     { k: 'RWA→BTC', v: s.rwaToBtc, c: '#f59e0b' },
     { k: 'Trezor', v: s.trezor + (e.budget > 0 ? e.redirectUsd / e.budget : 0), c: '#a78bfa' },
   ].filter((x) => x.v > 0.0005);
-  // crypto engine lines: this week's crypto orders scaled to the crypto share; RWA→BTC lands on Core BTC
-  const orders = advisor.execution.orders.filter((o) => o.totalUsd > 0);
-  const oSum = orders.reduce((a, o) => a + o.totalUsd, 0);
-  const scale = oSum > 0 ? e.cryptoUsd / oSum : 0;
-  const crypto = orders
-    .map((o) => ({ sym: o.asset.symbol, usd: o.totalUsd * scale + (o.asset.symbol === 'BTC' ? e.rwaToBtcUsd : 0), net: o.asset.network }))
-    .filter((o) => o.usd >= 1)
-    .sort((a, b) => b.usd - a.usd);
-  if (e.rwaToBtcUsd >= 1 && !crypto.some((c) => c.sym === 'BTC')) crypto.unshift({ sym: 'BTC', usd: e.rwaToBtcUsd, net: 'ARBITRUM' });
   return (
     <div data-testid="dual-engine" className="rounded-xl border border-white/[0.08] bg-black/20 p-2.5 space-y-2">
       <div className="flex items-center justify-between gap-2">
@@ -57,15 +48,15 @@ export function DualEngineCard({ advisor, p8 }: { advisor: Advisor; p8: ReturnTy
 
       <div data-testid="engine-crypto" className="space-y-1">
         <p className="text-[11px] font-semibold text-emerald-300 flex items-center gap-1.5">
-          <Cpu className="w-3.5 h-3.5" /> Krypto engine · {fmtUsd(e.cryptoUsd + e.rwaToBtcUsd, 2)}
+          <Cpu className="w-3.5 h-3.5" /> Krypto engine · {fmtUsd(e.cryptoUsd, 2)}
         </p>
         <p className="text-[10px] text-zinc-500 leading-snug break-words data-value">{e.cryptoSignalsSk}</p>
-        {crypto.slice(0, 5).map((c) => {
+        {e.cryptoAlloc.slice(0, 5).map((c) => {
           const [chain, dex] = CRYPTO_VENUE[c.net] ?? [c.net, '—'];
           return (
-            <div key={c.sym} className="flex items-center justify-between gap-2 text-[11px]">
+            <div key={c.symbol} className="flex items-center justify-between gap-2 text-[11px]">
               <span className="text-zinc-100 data-value min-w-0 break-words">
-                {c.sym} {fmtUsd(c.usd, 2)} · {chain} · {dex}
+                {c.symbol} {fmtUsd(c.usd, 2)} · {chain} · {dex}
               </span>
               <CopyPill valueToCopy={c.usd.toFixed(2)} label="Kopírovať USD" className="shrink-0" />
             </div>
@@ -78,6 +69,10 @@ export function DualEngineCard({ advisor, p8 }: { advisor: Advisor; p8: ReturnTy
           <Landmark className="w-3.5 h-3.5" /> RWA engine · {fmtUsd(e.rwaUsd, 2)}
         </p>
         <p className="text-[10px] text-zinc-500 leading-snug break-words data-value">{e.rwaSignalsSk}</p>
+        {e.lines.length > 0 && e.lines[0].nyseSk.startsWith('NYSE zatvorená') && (
+          <p data-testid="rwa-nyse-notice" className="text-[10px] text-amber-300 leading-snug break-words">{e.lines[0].nyseSk} — nákupy akcií/ETF počkajú na otvorenie.</p>
+        )}
+        {e.rwaUsd > 0 && e.rwaUsd < 20 && <p className="text-[10px] text-zinc-400">RWA rozpočet pod minimom $20 na transakciu — suma ide do Trezoru.</p>}
         {e.lines.length === 0 && e.rwaUsd > 0 && (
           <p className="text-[10px] text-zinc-400">Žiadny likvidný podhodnotený RWA token — suma ide do Trezoru.</p>
         )}
@@ -91,7 +86,6 @@ export function DualEngineCard({ advisor, p8 }: { advisor: Advisor; p8: ReturnTy
               <CopyPill valueToCopy={l.usd.toFixed(2)} label="Kopírovať USD" className="shrink-0" />
             </div>
             <p className="text-[10px] text-zinc-300 leading-snug break-words data-value">{l.reasonSk}</p>
-            <p className={`text-[10px] leading-snug break-words ${l.nyseSk.startsWith('NYSE otvorená') ? 'text-emerald-300' : 'text-amber-300'}`}>{l.nyseSk}</p>
             <p className="text-[10px] text-zinc-500 leading-snug break-words">{l.badgesSk}</p>
             {l.capNoteSk && <p className="text-[10px] text-amber-300 leading-snug break-words">{l.capNoteSk}</p>}
           </div>
