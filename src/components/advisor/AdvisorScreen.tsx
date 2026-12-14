@@ -1,3 +1,5 @@
+import { nuplBandSk, nuplFromMvrv } from '@/lib/phase85/nupl';
+import { ADVISOR_ASSETS } from '@/lib/advisorAssets';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
@@ -54,6 +56,9 @@ import { formatMnav } from '@/lib/phase1/lastKnown';
 import { TokenLogo } from '@/components/TokenLogo';
 
 interface Props {
+  /** Phase 8.5 — crypto engine orders (min-buy consolidated) and budget */
+  cryptoOrders?: Array<{ symbol: string; usd: number }> | null;
+  cryptoBudgetUsd?: number | null;
   systemState: SystemState;
   market: MarketCache | null;
   transactions: AdvisorTransaction[];
@@ -116,6 +121,8 @@ type NetworkFilterTab = 'ALL' | 'ARBITRUM' | 'SOLANA';
 const ROUTE_USED_NETWORKS: ReadonlySet<RouteNetworkId> = new Set<RouteNetworkId>(['ARBITRUM', 'SOLANA', 'HYPERLIQUID']);
 
 export function AdvisorScreen({
+  cryptoOrders,
+  cryptoBudgetUsd,
   systemState,
   market,
   transactions,
@@ -226,7 +233,29 @@ export function AdvisorScreen({
         : 'border-emerald-500/30 bg-emerald-500/12 text-emerald-300';
 
   const sBtcMarkerPct = Math.max(0, Math.min(100, cycle.sBtc));
-  const effectiveOrders = execution.orders;
+  // Phase 8.5: tickets use the crypto engine budget (min-buy consolidated), not the full weekly deposit
+  const effectiveOrders = useMemo(() => {
+    if (!cryptoOrders) return execution.orders;
+    const byS = new Map(cryptoOrders.map((c) => [c.symbol, c.usd]));
+    const out = execution.orders
+      .filter((o) => byS.has(o.asset.symbol))
+      .map((o) => {
+        const total = byS.get(o.asset.symbol)!;
+        const f = o.totalUsd > 0 ? total / o.totalUsd : 0;
+        const marketUsd = Math.round(o.marketUsd * f * 100) / 100;
+        return { ...o, totalUsd: total, marketUsd, limitUsd: Math.round((total - marketUsd) * 100) / 100 };
+      });
+    // crypto budget with no matching execution order (e.g. all orders are RWA) → one BTC ticket
+    for (const c of cryptoOrders) {
+      if (!out.some((o) => o.asset.symbol === c.symbol) && c.symbol === 'BTC') {
+        const btc = ADVISOR_ASSETS.find((x) => x.symbol === 'BTC');
+        const px = market?.btc_price_usd ?? 0;
+        if (btc) out.push({ asset: btc, executionSymbol: 'BTC', redirectedToSusds: false, dynamicWeightPct: 100, normalizedWeightPct: 100, totalUsd: c.usd, marketUsd: c.usd, limitUsd: 0, spotPriceUsd: px, atr14dUsd: null, limitPriceUsd: null, marketSplitPct: 100, limitSplitPct: 0, limitNoteSk: 'Krypto engine', nasdaqWaiting: false });
+      }
+    }
+    const sum = out.reduce((a, o) => a + o.totalUsd, 0);
+    return out.map((o) => ({ ...o, normalizedWeightPct: sum > 0 ? (o.totalUsd / sum) * 100 : 0 }));
+  }, [execution.orders, cryptoOrders, market?.btc_price_usd]);
 
   const pausedAltcoins = useMemo(
     () => scoring.assets.filter((row) => row.asset.symbol !== 'BTC' && row.dynamicWeightPct <= 0),
@@ -630,6 +659,20 @@ export function AdvisorScreen({
               <span>MVRV</span>
               <strong className="font-semibold data-value">
                 {mvrv.value !== null ? `${mvrv.value.toFixed(2)}${mvrv.isLastKnown ? ' (posl. známa)' : ''}` : '—'}
+              </strong>
+            </div>
+
+            <div
+              data-testid="nupl-pill"
+              title="NUPL = 1 − 1/MVRV (zobrazenie, nezapočítava sa do S_BTC)"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-400 whitespace-nowrap"
+            >
+              <span>NUPL</span>
+              <strong className="text-zinc-100 font-semibold data-value">
+                {(() => {
+                  const n = nuplFromMvrv(mvrv.value);
+                  return n === null ? '—' : `${(n * 100).toFixed(1)} % · ${nuplBandSk(n)}`;
+                })()}
               </strong>
             </div>
 
@@ -1068,7 +1111,7 @@ export function AdvisorScreen({
             >
               <span>Všetky</span>
               <span className="data-value text-[11px] opacity-90">
-                {formatUsd(execution.effectiveDeployUsd, 0)}
+                {formatUsd(cryptoBudgetUsd ?? execution.effectiveDeployUsd, 0)}
               </span>
             </button>
 

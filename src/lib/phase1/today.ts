@@ -12,6 +12,8 @@ export interface TodayInput {
   borrowBrake: boolean;
   rotationsCount: number;
   btcOnly: boolean;
+  /** Phase 8.5 — crypto engine budget (headline uses it instead of the full weekly deposit) */
+  cryptoBudgetUsd?: number | null;
 }
 
 export interface TodayVerdict {
@@ -32,7 +34,7 @@ export function buildTodayVerdict(i: TodayInput): TodayVerdict {
   }
   let verdictSk: string;
   let tone: TodayVerdict['tone'] = 'sky';
-  const budget = `$${Math.round(i.weeklyBudgetUsd)}`;
+  const budget = `$${Math.round(i.cryptoBudgetUsd ?? i.weeklyBudgetUsd)}`;
   if (!i.gateEvaluated) {
     verdictSk = 'Over dáta — chýba cena BTC alebo 200W SMA.';
     tone = 'amber';

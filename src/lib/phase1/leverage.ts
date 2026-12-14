@@ -225,9 +225,14 @@ export function evaluateLeverageBox(key: LeverageAssetKey, i: LeveragePositionIn
       : `Netreba konať hneď — LTV ${ltvTxt} je pod ${spec.manualAlert ? 'alertom' : 'Auto-Repay'} ${spec.repayTriggerLtvPct} %. Voliteľný manuálny návrat na cieľ ${spec.targetLtvPct} %:`;
     if (capBlocksCollateral) noteSk += ` (Strop 67/33: v DeFi už ${defiSharePct!.toFixed(1)} % ${unit} — iba splatenie dlhu.)`;
     const repay = { labelSk: `${capBlocksCollateral ? 'Splať dlh' : 'alebo splať dlh'}: $${usd2(fix.repayUsd)} USDC`, copyValue: usd2(fix.repayUsd), copyLabelSk: 'Kopírovať USDC' };
-    const options: LeverageOption[] = capBlocksCollateral
-      ? [repay]
-      : [{ labelSk: `Doplň kolaterál: ${qty} ${unit} ($${usd2(fix.addUsd)})`, copyValue: qty, copyLabelSk: 'Kopírovať sumu' }, repay];
+    // Phase 8.5: safe zone (LTV < 40 %, not urgent) → no expanded "Doplň kolaterál / Splať dlh" buttons
+    const safeZone = !urgent && Number.isFinite(ltv) && ltv < 40;
+    const options: LeverageOption[] = safeZone
+      ? []
+      : capBlocksCollateral
+        ? [repay]
+        : [{ labelSk: `Doplň kolaterál: ${qty} ${unit} ($${usd2(fix.addUsd)})`, copyValue: qty, copyLabelSk: 'Kopírovať sumu' }, repay];
+    if (safeZone) noteSk = `LTV ${ltvTxt} je nad cieľom ${spec.targetLtvPct} %, ale v bezpečnej zóne (< 40 %) — drž, návrat na cieľ rieši týždenné DCA.`;
     return box(
       'ADD_COLLATERAL_OR_REPAY',
       urgent ? STATE_HEADLINES_SK.C : STATE_HEADLINES_SK.A,
@@ -249,36 +254,20 @@ export function evaluateLeverageBox(key: LeverageAssetKey, i: LeveragePositionIn
   const dep = Math.max(0, i.depositQty ?? 0);
   if (i.collateralQty <= 0 && i.debtUsd <= 0) {
     const held = Math.max(0, i.heldQty ?? 0);
-    if (held > 0) {
-      // Phase 8 starter: step 1 = deposit 33 % of the held qty (JitoSOL keeps ≥ 0.05 SOL for gas),
-      // step 2 = USDC borrow that lands exactly on the target leverage / LTV.
-      const q = starterDepositQty(key, held);
-      if (q > 0) {
-        const qs = fmtQty(q);
-        const borrow = loopBorrowToTargetUsd(q * price, 0, spec.targetLtvPct);
-        const lev = spec.maxLeverage.toFixed(2);
-        const step1 = { labelSk: `Krok 1: vlož ${qs} ${unit} ($${usd2(q * price)}) = 33 % z držby${key === 'JitoSOL' ? ` · rezerva ${SOL_GAS_RESERVE_QTY} SOL na gas` : ''}`, copyValue: qs, copyLabelSk: 'Kopírovať ks' };
-        const step2 = newBorrowAllowed
-          ? [{ labelSk: `Krok 2: požičaj $${usd2(borrow)} USDC → ${lev}× (LTV ${spec.targetLtvPct} %)`, copyValue: usd2(borrow), copyLabelSk: 'Kopírovať USDC' }]
-          : [];
-        noteSk = newBorrowAllowed ? null : `Krok 2 (pôžička) pozastavený: ${brakeReasonSk}.`;
-        return box('FIRST_DEPOSIT', `ŠTART PÁKY — vlož ${qs} ${unit}${newBorrowAllowed ? `, potom požičaj $${usd2(borrow)} USDC` : ''}`, `${label}: Krok 1 vlož ${qs} ${unit}${newBorrowAllowed ? ` · Krok 2 požičaj $${usd2(borrow)} USDC (${lev}×, LTV ${spec.targetLtvPct} %)` : ''}`, [step1, ...step2]);
-      }
-    }
-    if (dep <= 0) return box('NO_POSITION', 'Žiadna pozícia', `${label}: ${unit} zatiaľ nedržíš — štartovací príkaz sa zobrazí po nákupe.`);
+    // Phase 8.5: no one-off 33 % starter deposit — gradual weekly Collateral / Borrow DCA (see phase85/leverageDca)
+    if (held > 0) return box('NO_POSITION', 'Postupné týždenné DCA do kolaterálu', `${label}: bez jednorazového vkladu — postupné týždenné DCA nižšie.`);
+    if (dep <= 0) return box('NO_POSITION', 'Žiadna pozícia', `${label}: ${unit} zatiaľ nedržíš — týždenné DCA sa zobrazí po nákupe.`);
   }
   // 4) brake without debt → no new borrowing
   if (!newBorrowAllowed) return box('HOLD', `Brzda: ${brakeReasonSk}`, `${label}: ${brakeReasonSk} → nové požičiavanie vypnuté, drž 1.0×`);
-  // 5) LTV ≤ target → loop borrow to exactly the target LTV
-  const borrow = loopBorrowToTargetUsd((i.collateralQty + dep) * price, i.debtUsd, spec.targetLtvPct);
-  const lev = spec.maxLeverage.toFixed(2);
-  if (borrow < 1) return box('HOLD', `Páka v cieli (LTV ${(ltv ?? 0).toFixed(1)} % / ${spec.targetLtvPct} %) — drž`, `${label}: páka v cieli — drž`);
-  const depTxt = dep > 0 ? `Vlož ${fmtQty(dep)} ${unit} + ` : '';
+  // 5) LTV ≤ target → Phase 8.5 smooth weekly Borrow DCA tranche (computed in usePhase1 / LeverageDcaBlock)
+  if (borrowProbe(i, dep, price, spec.targetLtvPct) < 1) return box('HOLD', `Páka v cieli (LTV ${(ltv ?? 0).toFixed(1)} % / ${spec.targetLtvPct} %) — drž`, `${label}: páka v cieli — drž`);
   state = 'B';
-  const headline = i.debtUsd <= 0 && i.collateralQty > 0 ? `PRIESTOR NA BOOST — POŽIČAJ $${usd2(borrow)} USDC` : `${STATE_HEADLINES_SK.B} — Boost na ${lev}×: požičaj $${usd2(borrow)} USDC`;
-  return box('BOOST', headline, `${label}: ${depTxt}Boost na ${lev}× — požičaj $${usd2(borrow)} USDC a vymeň za ${unit} (cieľ LTV ${spec.targetLtvPct} %)`, [
-    { labelSk: `${depTxt}Boost na ${lev}×: požičaj $${usd2(borrow)} USDC`, copyValue: usd2(borrow), copyLabelSk: 'Kopírovať USDC' },
-  ]);
+  return box('BOOST', STATE_HEADLINES_SK.B, `${label}: priestor na pôžičku — týždenná tranža Borrow DCA nižšie (cieľ LTV ${spec.targetLtvPct} %)`);
+}
+
+function borrowProbe(i: LeveragePositionInput, dep: number, price: number, targetLtvPct: number): number {
+  return loopBorrowToTargetUsd((i.collateralQty + dep) * price, i.debtUsd, targetLtvPct);
 }
 
 function fmtQty(q: number): string {

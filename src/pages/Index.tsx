@@ -267,7 +267,7 @@ export default function Index() {
         ) : (
           <>
             {activeTab === 'advisor' && <TodayBox advisor={advisor} p1={p1} p8={p8} />}
-            {activeTab === 'advisor' && <WatchlistPanel p2={p2} />}
+            {activeTab === 'advisor' && <WatchlistPanel p2={p2} p8={p8} />}
             {activeTab === 'advisor' && (
               <AdvisorScreen
                 systemState={advisor.systemState}
@@ -284,6 +284,8 @@ export default function Index() {
                 portfolio={advisor.portfolio}
                 scoring={advisor.scoring}
                 execution={advisor.execution}
+                cryptoOrders={p8.engine.cryptoAlloc}
+                cryptoBudgetUsd={p8.engine.cryptoUsd}
                 vault={advisor.vault}
                 sentinelSummary={advisor.sentinelSummary}
                 latestBriefing={advisor.latestBriefing}

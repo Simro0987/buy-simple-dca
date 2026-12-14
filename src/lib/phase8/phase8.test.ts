@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dualEngineSplit, smooth } from './dualEngine';
-import { evaluateLeverageBox, starterDepositQty } from '@/lib/phase1/leverage';
+import { evaluateLeverageBox } from '@/lib/phase1/leverage';
 import { parseKaminoObligations, kaminoLiquidationPrice, KAMINO_JITOSOL_RESERVE } from './kamino';
 import { capBuy, companyKey, effectiveExposure, exposureLineSk, type EtfHoldingsFile } from './etfLookThrough';
 import { bestRoute, badgesSk, planRwaBuys, rankRwa, valueRwa, type RwaToken } from './rwaEngine';
@@ -60,36 +60,19 @@ describe('Phase 8 — dual-engine budget split (smooth)', () => {
   });
 });
 
-describe('Phase 8 — leverage starter commands', () => {
+describe('Phase 8.5 — starter replaced by gradual weekly DCA', () => {
   const base = { debtUsd: 0, priceUsd: 100, borrowApyPct: 5, sBtc: 40 };
-  it('empty position + held → step 1 deposit 33 % [Kopírovať ks] + step 2 USDC borrow to target [Kopírovať USDC]', () => {
+  it('empty position + held → no one-off 33 % starter, no copy options', () => {
     const b = evaluateLeverageBox('WBTC', { ...base, collateralQty: 0, heldQty: 3 });
-    expect(b.action).toBe('FIRST_DEPOSIT');
-    expect(b.options.map((o) => o.copyLabelSk)).toEqual(['Kopírovať ks', 'Kopírovať USDC']);
-    expect(b.options[0].copyValue).toBe('0.9900');
-    // B = t·V/(1−t), V = 99, t = 28.6 % → 39.66 → 1.40×
-    expect(Number(b.options[1].copyValue)).toBeCloseTo((0.286 * 99) / (1 - 0.286), 1);
+    expect(b.action).not.toBe('FIRST_DEPOSIT');
+    expect(b.options).toHaveLength(0);
+    expect(b.headlineSk).toMatch(/týždenné DCA/);
   });
-  it('JitoSOL keeps ≥ 0.05 SOL for gas; wstETH 1.30× / 23.1 %', () => {
-    expect(starterDepositQty('JitoSOL', 0.06)).toBeCloseTo(0.0099, 4);
-    expect(starterDepositQty('JitoSOL', 0.05)).toBe(0);
-    expect(starterDepositQty('JitoSOL', 3)).toBeCloseTo(0.99, 4);
-    const w = evaluateLeverageBox('wstETH', { ...base, collateralQty: 0, heldQty: 1 });
-    expect(Number(w.options[1].copyValue)).toBeCloseTo((0.231 * 33) / (1 - 0.231), 1);
-  });
-  it('collateral with $0 debt → "PRIESTOR NA BOOST — POŽIČAJ $XX USDC"; not held → note only', () => {
-    const b = evaluateLeverageBox('JitoSOL', { ...base, collateralQty: 10, heldQty: 0 });
-    expect(b.headlineSk).toMatch(/^PRIESTOR NA BOOST — POŽIČAJ \$\d+\.\d{2} USDC$/);
-    expect(b.options[0].copyLabelSk).toBe('Kopírovať USDC');
+  it('not held → note only', () => {
     const n = evaluateLeverageBox('wstETH', { ...base, collateralQty: 0, heldQty: 0 });
     expect(n.action).toBe('NO_POSITION');
     expect(n.commandSk).toContain('po nákupe');
     expect(n.options).toHaveLength(0);
-  });
-  it('cycle brake → step 2 suppressed with reason', () => {
-    const b = evaluateLeverageBox('WBTC', { ...base, sBtc: 70, collateralQty: 0, heldQty: 1 });
-    expect(b.options).toHaveLength(1);
-    expect(b.noteSk).toContain('S_BTC');
   });
 });
 

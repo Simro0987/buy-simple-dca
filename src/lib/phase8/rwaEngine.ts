@@ -1,4 +1,5 @@
 // Phase 8 — RWA engine: global multi-chain discovery (spot only, self-custody), valuation, Core Akcie, buy lines.
+import { allocateWithMinBuy } from '@/lib/phase85/budget';
 import { CAP_MIN_STOCK_USD, capBuy, type EtfHoldingsFile, type StockPosition } from './etfLookThrough';
 
 export type RwaClass = 'TOKENIZED_STOCK' | 'TOKENIZED_ETF' | 'TOKENIZED_COMMODITY';
@@ -38,7 +39,8 @@ export const CORE_AKCIE_CAP_OF_STOCKS = 0.5;
 const isCore = (sym: string) => (CORE_AKCIE as readonly string[]).includes(sym);
 export const MIN_LIQUIDITY_USD = 100_000;
 export const MIN_VOLUME_24H_USD = 10_000;
-export const MIN_BUY_USD = 5;
+/** Phase 8.5: minimum per transaction on Solana / L2 */
+export const MIN_BUY_USD = 20;
 
 /** Venues (spot only, no perps). Quotes only where a free keyless API exists (Jupiter, CoW, OpenOcean). */
 export const CHAIN_VENUE_SK: Record<string, string> = {
@@ -57,11 +59,18 @@ const CHAIN_LABEL: Record<string, string> = { SOLANA: 'Solana', ARBITRUM: 'Arbit
 export interface RwaValuation {
   pe: number | null;
   mosPct: number | null;
+  /** Graham fair price (stocks only) */
+  intrinsicPriceUsd?: number | null;
+  /** "kupuj pod" = intrinsic × (1 − 30 % margin of safety) — same rule as the watchlist */
+  entryPriceUsd?: number | null;
   /** ETF: S&P discount to 200D in % (positive = below 200D) */
   indexDiscountPct: number | null;
   score: number;
   reasonSk: string;
 }
+
+/** same margin of safety as discovery (Phase 2/7): kupuj pod = 70 % of Graham fair value */
+export const MARGIN_OF_SAFETY = 0.3;
 
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
 
@@ -77,7 +86,8 @@ export function valueRwa(t: RwaToken, priceUsd: number | null, macro: RwaMacroFi
     const roe = f?.roePct ?? null;
     const quality = roe === null ? 0.5 : clamp(roe / 20, 0, 1);
     const score = clamp(50 + mos, 0, 100) * (0.6 + 0.4 * quality);
-    return { pe, mosPct: mos, indexDiscountPct: null, score, reasonSk: `P/E ${pe.toFixed(1)}× · MoS ${mos >= 0 ? '+' : ''}${mos.toFixed(0)} %${roe !== null ? ` · ROE ${roe.toFixed(0)} %` : ''} (${f!.source}) · ${vixTxt}` };
+    const intrinsic = priceUsd && pe > 0 ? (priceUsd / pe) * (8.5 + 2 * g) : null;
+    return { pe, mosPct: mos, intrinsicPriceUsd: intrinsic, entryPriceUsd: intrinsic === null ? null : intrinsic * (1 - MARGIN_OF_SAFETY), indexDiscountPct: null, score, reasonSk: `P/E ${pe.toFixed(1)}× · MoS ${mos >= 0 ? '+' : ''}${mos.toFixed(0)} %${roe !== null ? ` · ROE ${roe.toFixed(0)} %` : ''} (${f!.source}) · ${vixTxt}` };
   }
   if (t.assetClass === 'TOKENIZED_ETF') {
     const disc = macro ? ((macro.spxSma200 - macro.spxClose) / macro.spxSma200) * 100 : null;
@@ -163,44 +173,45 @@ export function bestMos(ranked: readonly Ranked[]): number | null {
 /** Splits the RWA budget across the top candidates (score-weighted), applying the Single-Company Cap. */
 export function planRwaBuys(i: RwaPlanInput): RwaBuyLine[] {
   if (!(i.budgetUsd >= MIN_BUY_USD)) return [];
-  const ranked = rankRwa(i.tokens, i.livePx, i.macro).slice(0, i.maxLines ?? 3);
-  const wsum = ranked.reduce((a, r) => a + r.v.score, 0);
-  if (!(wsum > 0)) return [];
+  const ranked = rankRwa(i.tokens, i.livePx, i.macro);
+  if (ranked.length === 0) return [];
+  // Phase 8.5 min-buy: budget < 2 × $20 → the whole amount to #1; otherwise top candidates, proportional to score,
+  // and every piece below $20 merged into #1.
+  const top = ranked.slice(0, i.maxLines ?? 3);
+  const alloc = allocateWithMinBuy(i.budgetUsd, top.map((r) => ({ symbol: r.t.symbol, weightUsd: r.v.score })));
   const lines: RwaBuyLine[] = [];
-  let carry = 0;
   const positions = [...i.positions];
   let stock = i.stockPartUsd;
   let total = i.totalUsd;
-  ranked.forEach((r, idx) => {
-    let want = (i.budgetUsd * r.v.score) / wsum + carry;
+  let carry = 0;
+  alloc.forEach((al) => {
+    const r = ranked.find((x) => x.t.symbol === al.symbol)!;
+    let want = al.usd + carry;
+    carry = 0;
     let coreNote: string | null = null;
     if (isCore(r.t.symbol) && stock + want >= CAP_MIN_STOCK_USD) {
-      // one shared Core Akcie cap: core ≤ 50 % of the stock part after the buy
       const coreHeld = positions.filter((p) => isCore(p.symbol)).reduce((a, p) => a + p.usd, 0);
       const room = Math.max(0, (CORE_AKCIE_CAP_OF_STOCKS * stock - coreHeld) / (1 - CORE_AKCIE_CAP_OF_STOCKS));
       if (want > room) {
         coreNote = `Strop Core Akcie (≤ 50 % akcií) → nákup znížený na $${room.toFixed(2)}.`;
         carry = want - room;
         want = room;
-      } else carry = 0;
-    } else carry = 0;
+      }
+    }
     const cap = capBuy({ symbol: r.t.symbol, usd: want }, positions, i.etf, stock, total);
     carry += want - cap.allowedUsd;
-    if (cap.allowedUsd < MIN_BUY_USD && idx < ranked.length - 1) {
-      carry += cap.allowedUsd;
-      return;
-    }
-    if (cap.allowedUsd < MIN_BUY_USD) return;
-    positions.push({ symbol: r.t.symbol, usd: cap.allowedUsd });
-    stock += cap.allowedUsd;
-    total += cap.allowedUsd;
+    const allowed = Math.floor(cap.allowedUsd * 100) / 100;
+    if (!(allowed > 0)) return;
+    positions.push({ symbol: r.t.symbol, usd: allowed });
+    stock += allowed;
+    total += allowed;
     lines.push({
       symbol: r.t.symbol,
-      usd: Math.floor(cap.allowedUsd * 100) / 100,
+      usd: allowed,
       chainSk: r.route.chainSk,
       venueSk: r.route.venueSk,
       reasonSk: r.v.reasonSk,
-      nyseSk: i.nyseOpen ? 'NYSE otvorená ✓' : `NYSE zatvorená — ${i.nyseMessageSk}`,
+      nyseSk: i.nyseOpen ? 'NYSE otvorená ✓' : 'NYSE zatvorená',
       badgesSk: badgesSk(r.t),
       core: isCore(r.t.symbol),
       capNoteSk: cap.noteSk ?? coreNote,
