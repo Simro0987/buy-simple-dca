@@ -1,6 +1,6 @@
 {
   "source": "SEC EDGAR XBRL companyfacts (10-K/10-Q)",
-  "generatedAt": "2026-12-07T16:39:05.946Z",
+  "generatedAt": "2026-12-15T01:29:51.306Z",
   "tickers": {
     "AAPL": {
       "cik": "0000320193",
@@ -64,14 +64,14 @@
     },
     "NVDA": {
       "cik": "0001045810",
-      "epsTtm": 7.91,
-      "epsPeriodEnd": "2026-07-26",
-      "netIncomeTtmUsd": 192880000000,
-      "equityUsd": 228984000000,
-      "equityAsOf": "2026-07-26",
-      "sharesOutstanding": 24100000000,
-      "roePct": 84.23,
-      "bookValuePerShare": 9.5014,
+      "epsTtm": 9.31,
+      "epsPeriodEnd": "2026-10-25",
+      "netIncomeTtmUsd": 226257000000,
+      "equityUsd": 266666000000,
+      "equityAsOf": "2026-10-25",
+      "sharesOutstanding": 24000000000,
+      "roePct": 84.85,
+      "bookValuePerShare": 11.1111,
       "epsGrowth5yPct": 23.15
     },
     "META": {
