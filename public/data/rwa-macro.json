@@ -1,8 +1,8 @@
 {
  "source": "Yahoo Finance chart (^GSPC, ^VIX), daily close",
- "generatedAt": "2026-12-16T09:38:15.464Z",
- "asOf": "2026-12-15",
- "spxClose": 6984.58,
- "spxSma200": 7374.58,
- "vix": 24.23
+ "generatedAt": "2026-12-17T01:56:09.418Z",
+ "asOf": "2026-12-16",
+ "spxClose": 6974.08,
+ "spxSma200": 7375.43,
+ "vix": 23.77
 }

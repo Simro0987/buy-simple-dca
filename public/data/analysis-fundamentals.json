@@ -1,11 +1,11 @@
 {
  "source": "SEC EDGAR XBRL · Yahoo quoteSummary · DefiLlama fees/revenue/TVL · CoinGecko markets",
- "generatedAt": "2026-12-16T09:39:11.941Z",
+ "generatedAt": "2026-12-17T01:57:16.080Z",
  "stocks": {
   "CRCLx": {
    "underlying": "CRCL",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": 261649872,
    "operatingCashFlowTtmUsd": 772073024,
    "capexTtmUsd": null,
@@ -33,20 +33,6 @@
     "netIncomeUsd": null,
     "netIncomeYoYPct": 5.4
    }
-  },
-  "QQQx": {
-   "underlying": "QQQ",
-   "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
-   "fcfTtmUsd": null,
-   "operatingCashFlowTtmUsd": null,
-   "capexTtmUsd": null,
-   "totalDebtUsd": null,
-   "equityUsd": null,
-   "debtToEquity": null,
-   "roeSeries": [],
-   "grossMarginSeries": [],
-   "lastQuarter": null
   },
   "NVDAx": {
    "underlying": "NVDA",
@@ -130,6 +116,20 @@
     "netIncomeYoYPct": 104.6
    }
   },
+  "QQQx": {
+   "underlying": "QQQ",
+   "source": "Yahoo Finance quoteSummary",
+   "asOf": "2026-12-17",
+   "fcfTtmUsd": null,
+   "operatingCashFlowTtmUsd": null,
+   "capexTtmUsd": null,
+   "totalDebtUsd": null,
+   "equityUsd": null,
+   "debtToEquity": null,
+   "roeSeries": [],
+   "grossMarginSeries": [],
+   "lastQuarter": null
+  },
   "TSLAx": {
    "underlying": "TSLA",
    "source": "SEC EDGAR XBRL companyfacts (10-K/10-Q)",
@@ -211,20 +211,6 @@
     "netIncomeUsd": 787000000,
     "netIncomeYoYPct": -42.68
    }
-  },
-  "SPYx": {
-   "underlying": "SPY",
-   "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
-   "fcfTtmUsd": null,
-   "operatingCashFlowTtmUsd": null,
-   "capexTtmUsd": null,
-   "totalDebtUsd": null,
-   "equityUsd": null,
-   "debtToEquity": null,
-   "roeSeries": [],
-   "grossMarginSeries": [],
-   "lastQuarter": null
   },
   "METAx": {
    "underlying": "META",
@@ -311,7 +297,7 @@
   "HOODx": {
    "underlying": "HOOD",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": null,
    "operatingCashFlowTtmUsd": 3046000128,
    "capexTtmUsd": null,
@@ -425,7 +411,7 @@
   "AVGOx": {
    "underlying": "AVGO",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": 32387999744,
    "operatingCashFlowTtmUsd": 47239000064,
    "capexTtmUsd": null,
@@ -539,7 +525,7 @@
   "MCDx": {
    "underlying": "MCD",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": 5669749760,
    "operatingCashFlowTtmUsd": 10951000064,
    "capexTtmUsd": null,
@@ -561,6 +547,20 @@
     "netIncomeUsd": null,
     "netIncomeYoYPct": 9.1
    }
+  },
+  "SPYx": {
+   "underlying": "SPY",
+   "source": "Yahoo Finance quoteSummary",
+   "asOf": "2026-12-17",
+   "fcfTtmUsd": null,
+   "operatingCashFlowTtmUsd": null,
+   "capexTtmUsd": null,
+   "totalDebtUsd": null,
+   "equityUsd": null,
+   "debtToEquity": null,
+   "roeSeries": [],
+   "grossMarginSeries": [],
+   "lastQuarter": null
   },
   "AAPLx": {
    "underlying": "AAPL",
@@ -642,38 +642,6 @@
     "revenueYoYPct": 11.72,
     "netIncomeUsd": 30711000000,
     "netIncomeYoYPct": 11.81
-   }
-  },
-  "STRCx": {
-   "underlying": "STRC",
-   "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
-   "fcfTtmUsd": -3240532992,
-   "operatingCashFlowTtmUsd": -7362000,
-   "capexTtmUsd": null,
-   "totalDebtUsd": 6776226816,
-   "equityUsd": null,
-   "debtToEquity": 0.1,
-   "roeSeries": [
-    {
-     "year": "TTM",
-     "end": null,
-     "pct": -21.59
-    }
-   ],
-   "grossMarginSeries": [
-    {
-     "year": "TTM",
-     "end": null,
-     "pct": 67.84
-    }
-   ],
-   "lastQuarter": {
-    "end": null,
-    "revenueUsd": null,
-    "revenueYoYPct": -2.5,
-    "netIncomeUsd": null,
-    "netIncomeYoYPct": 601.4
    }
   },
   "GOOGLx": {
@@ -758,10 +726,42 @@
     "netIncomeYoYPct": -24.33
    }
   },
+  "STRCx": {
+   "underlying": "STRC",
+   "source": "Yahoo Finance quoteSummary",
+   "asOf": "2026-12-17",
+   "fcfTtmUsd": -3240532992,
+   "operatingCashFlowTtmUsd": -7362000,
+   "capexTtmUsd": null,
+   "totalDebtUsd": 6776226816,
+   "equityUsd": null,
+   "debtToEquity": 0.1,
+   "roeSeries": [
+    {
+     "year": "TTM",
+     "end": null,
+     "pct": -21.59
+    }
+   ],
+   "grossMarginSeries": [
+    {
+     "year": "TTM",
+     "end": null,
+     "pct": 67.84
+    }
+   ],
+   "lastQuarter": {
+    "end": null,
+    "revenueUsd": null,
+    "revenueYoYPct": -2.5,
+    "netIncomeUsd": null,
+    "netIncomeYoYPct": 601.4
+   }
+  },
   "MSTRx": {
    "underlying": "MSTR",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": -3240532992,
    "operatingCashFlowTtmUsd": -7362000,
    "capexTtmUsd": null,
@@ -793,7 +793,7 @@
   "GMEx": {
    "underlying": "GME",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": 417924992,
    "operatingCashFlowTtmUsd": 770400000,
    "capexTtmUsd": null,
@@ -825,7 +825,7 @@
   "GLDx": {
    "underlying": "GLD",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": null,
    "operatingCashFlowTtmUsd": null,
    "capexTtmUsd": null,
@@ -839,7 +839,7 @@
   "COINx": {
    "underlying": "COIN",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": 3681990144,
    "operatingCashFlowTtmUsd": 1409211008,
    "capexTtmUsd": null,
@@ -868,42 +868,10 @@
     "netIncomeYoYPct": 66.2
    }
   },
-  "CHADx": {
-   "underlying": "CHAD",
-   "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
-   "fcfTtmUsd": -34888064,
-   "operatingCashFlowTtmUsd": -31926000,
-   "capexTtmUsd": null,
-   "totalDebtUsd": 120998000,
-   "equityUsd": null,
-   "debtToEquity": 1.26,
-   "roeSeries": [
-    {
-     "year": "TTM",
-     "end": null,
-     "pct": -111.01
-    }
-   ],
-   "grossMarginSeries": [
-    {
-     "year": "TTM",
-     "end": null,
-     "pct": 97.83
-    }
-   ],
-   "lastQuarter": {
-    "end": null,
-    "revenueUsd": null,
-    "revenueYoYPct": -47.4,
-    "netIncomeUsd": null,
-    "netIncomeYoYPct": 18.9
-   }
-  },
   "SPCXx": {
    "underlying": "SPCX",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": null,
    "operatingCashFlowTtmUsd": 15761999872,
    "capexTtmUsd": null,
@@ -929,7 +897,7 @@
   "INTCx": {
    "underlying": "INTC",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": 806499968,
    "operatingCashFlowTtmUsd": 17472000000,
    "capexTtmUsd": null,
@@ -961,7 +929,7 @@
   "PLTRx": {
    "underlying": "PLTR",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": 2652487680,
    "operatingCashFlowTtmUsd": 4097197056,
    "capexTtmUsd": null,
@@ -993,7 +961,7 @@
   "KOx": {
    "underlying": "KO",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": 4349000192,
    "operatingCashFlowTtmUsd": 16227000320,
    "capexTtmUsd": null,
@@ -1025,7 +993,7 @@
   "BRK.Bx": {
    "underlying": "BRK.B",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": 52474249216,
    "operatingCashFlowTtmUsd": 45105999872,
    "capexTtmUsd": null,
@@ -1057,7 +1025,7 @@
   "bCSPX": {
    "underlying": "CSPX.L",
    "source": "Yahoo Finance quoteSummary",
-   "asOf": "2026-12-16",
+   "asOf": "2026-12-17",
    "fcfTtmUsd": null,
    "operatingCashFlowTtmUsd": null,
    "capexTtmUsd": null,
@@ -1073,11 +1041,11 @@
   "BTC": {
    "coingeckoId": "bitcoin",
    "llamaSlug": null,
-   "marketCapUsd": 882182325323,
-   "fdvUsd": 882182325323,
-   "volume24hUsd": 33214323995,
-   "change30dPct": -31.89,
-   "geckoUpdatedAt": "2026-12-16T09:38:53.000Z",
+   "marketCapUsd": 905047668710,
+   "fdvUsd": 905047668710,
+   "volume24hUsd": 34323261687,
+   "change30dPct": -31.63,
+   "geckoUpdatedAt": "2026-12-17T01:56:54.000Z",
    "fees30dUsd": null,
    "feesPrev30dUsd": null,
    "revenue30dUsd": null,
@@ -1088,14 +1056,14 @@
   "ETH": {
    "coingeckoId": "ethereum",
    "llamaSlug": "ethereum",
-   "marketCapUsd": 167048410747,
-   "fdvUsd": 167048410747,
-   "volume24hUsd": 9553225754,
-   "change30dPct": -24.25,
-   "geckoUpdatedAt": "2026-12-16T09:38:53.000Z",
-   "fees30dUsd": 15909955,
+   "marketCapUsd": 170052891701,
+   "fdvUsd": 170052891701,
+   "volume24hUsd": 10375618057,
+   "change30dPct": -24.76,
+   "geckoUpdatedAt": "2026-12-17T01:56:54.000Z",
+   "fees30dUsd": 15896654,
    "feesPrev30dUsd": 20137593,
-   "revenue30dUsd": 10826905,
+   "revenue30dUsd": 10811837,
    "revenuePrev30dUsd": 6347747,
    "tvlUsd": null,
    "llamaAsOf": "2026-12-16"
@@ -1103,11 +1071,11 @@
   "SOL": {
    "coingeckoId": "solana",
    "llamaSlug": "solana",
-   "marketCapUsd": 32884197734,
-   "fdvUsd": 35301320181,
-   "volume24hUsd": 2300259837,
-   "change30dPct": -22.25,
-   "geckoUpdatedAt": "2026-12-16T09:38:53.000Z",
+   "marketCapUsd": 32784216645,
+   "fdvUsd": 35193913758,
+   "volume24hUsd": 2122608039,
+   "change30dPct": -23.91,
+   "geckoUpdatedAt": "2026-12-17T01:56:54.000Z",
    "fees30dUsd": 10686757,
    "feesPrev30dUsd": 15386338,
    "revenue30dUsd": 799283,
@@ -1118,26 +1086,26 @@
   "AAVE": {
    "coingeckoId": "aave",
    "llamaSlug": "aave",
-   "marketCapUsd": 1318104832,
-   "fdvUsd": 1365318893,
-   "volume24hUsd": 124750337,
-   "change30dPct": -21.63,
-   "geckoUpdatedAt": "2026-12-16T09:38:53.000Z",
-   "fees30dUsd": 87620291,
+   "marketCapUsd": 1379571105,
+   "fdvUsd": 1428981391,
+   "volume24hUsd": 140089449,
+   "change30dPct": -19.34,
+   "geckoUpdatedAt": "2026-12-17T01:56:54.000Z",
+   "fees30dUsd": 88594612,
    "feesPrev30dUsd": 41962250,
-   "revenue30dUsd": 20991360,
+   "revenue30dUsd": 21190977,
    "revenuePrev30dUsd": 6589829,
-   "tvlUsd": 12905803861.305983,
+   "tvlUsd": 12867006833.717047,
    "llamaAsOf": "2026-12-16"
   },
   "LINK": {
    "coingeckoId": "chainlink",
    "llamaSlug": null,
-   "marketCapUsd": 5319519241,
-   "fdvUsd": 6936844814,
-   "volume24hUsd": 179025025,
-   "change30dPct": -24.03,
-   "geckoUpdatedAt": "2026-12-16T09:38:53.000Z",
+   "marketCapUsd": 5403480166,
+   "fdvUsd": 7046332888,
+   "volume24hUsd": 159173676,
+   "change30dPct": -23.62,
+   "geckoUpdatedAt": "2026-12-17T01:56:54.000Z",
    "fees30dUsd": null,
    "feesPrev30dUsd": null,
    "revenue30dUsd": null,
@@ -1148,56 +1116,56 @@
   "UNI": {
    "coingeckoId": "uniswap",
    "llamaSlug": "uniswap",
-   "marketCapUsd": 2285685698,
-   "fdvUsd": 3335452984,
-   "volume24hUsd": 186885562,
-   "change30dPct": -27.04,
-   "geckoUpdatedAt": "2026-12-16T09:38:53.000Z",
-   "fees30dUsd": 52815158.95,
+   "marketCapUsd": 2375832625,
+   "fdvUsd": 3467244956,
+   "volume24hUsd": 155120475,
+   "change30dPct": -25.36,
+   "geckoUpdatedAt": "2026-12-17T01:56:54.000Z",
+   "fees30dUsd": 53082033.95,
    "feesPrev30dUsd": 72119031.61,
-   "revenue30dUsd": 6803718,
+   "revenue30dUsd": 6808634,
    "revenuePrev30dUsd": 8126445,
-   "tvlUsd": 2454735773.435167,
+   "tvlUsd": 2435141201.202666,
    "llamaAsOf": "2026-12-16"
   },
   "HYPE": {
    "coingeckoId": "hyperliquid",
    "llamaSlug": "hyperliquid",
-   "marketCapUsd": 15127441176,
-   "fdvUsd": 60479070029,
-   "volume24hUsd": 1024475734,
-   "change30dPct": -4.34,
-   "geckoUpdatedAt": "2026-12-16T09:38:53.000Z",
-   "fees30dUsd": 121959549,
-   "feesPrev30dUsd": 102037053,
+   "marketCapUsd": 15632689306,
+   "fdvUsd": 62499037363,
+   "volume24hUsd": 1037443600,
+   "change30dPct": -7,
+   "geckoUpdatedAt": "2026-12-17T01:56:54.000Z",
+   "fees30dUsd": 121959806,
+   "feesPrev30dUsd": 102074074,
    "revenue30dUsd": 92637276,
    "revenuePrev30dUsd": 79823097,
-   "tvlUsd": 7038111920.512734,
+   "tvlUsd": 7020446583.18927,
    "llamaAsOf": "2026-12-15"
   },
   "PENDLE": {
    "coingeckoId": "pendle",
    "llamaSlug": "pendle",
-   "marketCapUsd": 147104437,
-   "fdvUsd": 237768487,
-   "volume24hUsd": 33505688,
-   "change30dPct": -41.04,
-   "geckoUpdatedAt": "2026-12-16T09:38:53.000Z",
-   "fees30dUsd": 537952,
-   "feesPrev30dUsd": 591371,
-   "revenue30dUsd": 533021,
-   "revenuePrev30dUsd": 585518,
-   "tvlUsd": 508009794.3472114,
+   "marketCapUsd": 142571768,
+   "fdvUsd": 230491527,
+   "volume24hUsd": 30059377,
+   "change30dPct": -43.46,
+   "geckoUpdatedAt": "2026-12-17T01:56:54.000Z",
+   "fees30dUsd": 488245,
+   "feesPrev30dUsd": 595072,
+   "revenue30dUsd": 483303,
+   "revenuePrev30dUsd": 589221,
+   "tvlUsd": 476745555.02623963,
    "llamaAsOf": "2026-12-16"
   },
   "RENDER": {
    "coingeckoId": "render-token",
    "llamaSlug": null,
-   "marketCapUsd": 538701216,
-   "fdvUsd": 544214824,
-   "volume24hUsd": 22422631,
-   "change30dPct": -29.74,
-   "geckoUpdatedAt": "2026-12-16T09:38:53.000Z",
+   "marketCapUsd": 552447473,
+   "fdvUsd": 558085966,
+   "volume24hUsd": 20836443,
+   "change30dPct": -28.88,
+   "geckoUpdatedAt": "2026-12-17T01:56:54.000Z",
    "fees30dUsd": null,
    "feesPrev30dUsd": null,
    "revenue30dUsd": null,
@@ -1208,46 +1176,46 @@
   "NEAR": {
    "coingeckoId": "near",
    "llamaSlug": "near",
-   "marketCapUsd": 2965304829,
-   "fdvUsd": 2965304811,
-   "volume24hUsd": 429704139,
-   "change30dPct": -28.67,
-   "geckoUpdatedAt": "2026-12-16T09:38:53.000Z",
+   "marketCapUsd": 2992134410,
+   "fdvUsd": 2992134519,
+   "volume24hUsd": 387482932,
+   "change30dPct": -28.91,
+   "geckoUpdatedAt": "2026-12-17T01:56:54.000Z",
    "fees30dUsd": 81312,
    "feesPrev30dUsd": 104823,
    "revenue30dUsd": 81312,
    "revenuePrev30dUsd": 75177,
-   "tvlUsd": 85368436.5352318,
+   "tvlUsd": 85068360.69159617,
    "llamaAsOf": "2026-12-15"
   },
   "JitoSOL": {
    "coingeckoId": "jito-staked-sol",
    "llamaSlug": "jito",
-   "marketCapUsd": 551344183,
-   "fdvUsd": 551344183,
-   "volume24hUsd": 12679380,
-   "change30dPct": -21.87,
-   "geckoUpdatedAt": "2026-12-16T09:38:53.000Z",
-   "fees30dUsd": 5825063,
+   "marketCapUsd": 548262806,
+   "fdvUsd": 548262806,
+   "volume24hUsd": 12282791,
+   "change30dPct": -23.67,
+   "geckoUpdatedAt": "2026-12-17T01:56:54.000Z",
+   "fees30dUsd": 5826269,
    "feesPrev30dUsd": 7885678,
-   "revenue30dUsd": 272371,
+   "revenue30dUsd": 281466,
    "revenuePrev30dUsd": 458440,
-   "tvlUsd": 551782067.04805,
+   "tvlUsd": 544497735.54266,
    "llamaAsOf": "2026-12-16"
   },
   "wstETH": {
    "coingeckoId": "wrapped-steth",
    "llamaSlug": "lido",
-   "marketCapUsd": 6388020334,
-   "fdvUsd": 6388020334,
-   "volume24hUsd": 22865600,
-   "change30dPct": -24.14,
-   "geckoUpdatedAt": "2026-12-16T09:38:53.000Z",
-   "fees30dUsd": 35436787.89,
+   "marketCapUsd": 6538087203,
+   "fdvUsd": 6538087203,
+   "volume24hUsd": 60424465,
+   "change30dPct": -24.61,
+   "geckoUpdatedAt": "2026-12-17T01:56:54.000Z",
+   "fees30dUsd": 35380394.97,
    "feesPrev30dUsd": 54334219,
-   "revenue30dUsd": 2145647.03,
+   "revenue30dUsd": 2142747.26,
    "revenuePrev30dUsd": 3125658,
-   "tvlUsd": 13389041798.18341,
+   "tvlUsd": 13089343471.319323,
    "llamaAsOf": "2026-12-16"
   }
  }
