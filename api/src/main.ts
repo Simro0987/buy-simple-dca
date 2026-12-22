@@ -63,6 +63,9 @@ async function main() {
   const now = Math.floor(Date.now() / 1000);
   const anonKey = signJwt({ iss: 'buy-simple-dca-api', role: 'anon', iat: now }, cfg.jwtSecret);
   const serviceKey = signJwt({ iss: 'buy-simple-dca-api', role: 'service_role', iat: now }, cfg.jwtSecret);
+  if (!cfg.vaultKey) {
+    log('WARNING: VAULT_ENCRYPTION_KEY is not set - stored user secrets are encrypted with a key that changes on every restart and will become unreadable. Set it in /appdata/secrets.env (see DEPLOY_FLUX.md C3).');
+  }
   globalThis.fetch = createOutboundFetch(globalThis.fetch, cfg.secrets);
   const shim = 'routed-by-api-outbound-shim';
   installDenoShim(
@@ -72,6 +75,7 @@ async function main() {
         SUPABASE_ANON_KEY: anonKey,
         SUPABASE_SERVICE_ROLE_KEY: serviceKey,
         EDGE_FUNCTION_SECRET: cfg.edgeSecret,
+        VAULT_ENCRYPTION_KEY: cfg.vaultKey,
         LOVABLE_API_KEY: shim,
         TELEGRAM_API_KEY: cfg.secrets.TELEGRAM_BOT_TOKEN ? shim : undefined,
         CRYPTOPANIC_API_KEY: cfg.secrets.CRYPTOPANIC_API_KEY,

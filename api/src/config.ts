@@ -46,6 +46,8 @@ export interface ApiConfig {
   db: { host: string; port: number; user: string; database: string; password: string };
   jwtSecret: string;
   edgeSecret: string;
+  /** stable key for the AES-GCM user-secrets vault (crypto-vault.ts); undefined = not configured */
+  vaultKey?: string;
   postgrest: { bin: string; port: number; pool: number };
   allowedOrigins: string[];
   siweDomains: string[];
@@ -79,6 +81,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   }
   const jwtSecret = get('JWT_SECRET') ?? persistentSecret(join(dataDir, 'secrets', 'jwt_secret'));
   if (jwtSecret.length < 32) throw new ConfigError('JWT_SECRET must be at least 32 characters');
+  const vaultKey = get('VAULT_ENCRYPTION_KEY');
+  if (vaultKey !== undefined && vaultKey.length < 32) throw new ConfigError('VAULT_ENCRYPTION_KEY must be at least 32 characters');
   const edgeSecret = get('EDGE_FUNCTION_SECRET') ?? persistentSecret(join(dataDir, 'secrets', 'edge_function_secret'), 24);
 
   const rpcUrls: Record<number, string> = {};
@@ -106,6 +110,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     },
     jwtSecret,
     edgeSecret,
+    vaultKey,
     postgrest: {
       bin: env.POSTGREST_BIN || '/usr/local/bin/postgrest',
       port: Number(env.POSTGREST_PORT || 3000),

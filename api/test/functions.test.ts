@@ -1,12 +1,15 @@
+import { existsSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { functionNames, getFunction, installDenoShim, invokeFunction, PUBLIC_FUNCTIONS, registerFunction } from '../src/functions';
 import { FUNCTION_LOADERS } from '../src/functions.generated';
 
 describe('edge function port (Deno shim)', () => {
-  it('loads all 32 original Supabase functions unchanged and each registers a handler', async () => {
+  it('loads every Supabase function in supabase/functions unchanged and each registers a handler', async () => {
     installDenoShim({ SUPABASE_URL: 'http://127.0.0.1:1', SUPABASE_SERVICE_ROLE_KEY: 'x', SUPABASE_ANON_KEY: 'y' });
     const names = Object.keys(FUNCTION_LOADERS);
-    expect(names).toHaveLength(32);
+    const onDisk = readdirSync('supabase/functions').filter((n) => !n.startsWith('_') && existsSync(`supabase/functions/${n}/index.ts`));
+    expect(names).toHaveLength(onDisk.length);
+    expect(names.length).toBeGreaterThanOrEqual(32);
     for (const n of names) await registerFunction(n, FUNCTION_LOADERS[n]);
     expect(functionNames()).toEqual([...names].sort());
     for (const p of PUBLIC_FUNCTIONS) expect(names).toContain(p);

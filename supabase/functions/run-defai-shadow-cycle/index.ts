@@ -1,7 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { corsHeaders } from '../_shared/cron-auth.ts';
 import { authErrorResponse, requireAdminOrCronAuth } from '../_shared/authGuard.ts';
-import { decryptSecret } from '../_shared/crypto-vault.ts';
+import { loadDecryptedUserSecrets } from '../_shared/crypto-vault.ts';
 
 const SWAP_MIN_USD = 25;
 const BRIDGE_MIN_USD = 150;
@@ -438,16 +438,10 @@ Deno.serve(async (req) => {
   // Optional Slovak Shadow-Mode Telegram summary using encrypted user_secrets
   if (body.sendTelegramSummary === true) {
     try {
-      const { data: secrets } = await admin
-        .from('user_secrets')
-        .select('secret_name, encrypted_value, iv')
-        .eq('user_id', targetUserId)
-        .in('secret_name', ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID']);
-
+      // user_secrets stores AES-GCM ciphertext in (secret_key, ciphertext); decrypt via the shared vault helper.
+      const all = await loadDecryptedUserSecrets(admin, targetUserId);
       const map = new Map<string, string>();
-      for (const s of secrets ?? []) {
-        map.set(s.secret_name, await decryptSecret(s.encrypted_value, s.iv));
-      }
+      for (const k of ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID']) if (all[k]) map.set(k, all[k]);
       const botToken = map.get('TELEGRAM_BOT_TOKEN');
       const chatId = map.get('TELEGRAM_CHAT_ID');
       if (botToken && chatId) {

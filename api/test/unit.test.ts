@@ -129,3 +129,17 @@ describe('scheduler', () => {
     expect(await s.tick()).toEqual([]);
   });
 });
+
+describe('VAULT_ENCRYPTION_KEY config', () => {
+  const base = { DB_PASSWORD: 'x', DATA_DIR: '/tmp/vault-test-data' } as NodeJS.ProcessEnv;
+  it('is undefined when not configured (main.ts then logs a warning)', async () => {
+    const { loadConfig } = await import('../src/config');
+    expect(loadConfig({ ...base }).vaultKey).toBeUndefined();
+  });
+  it('is passed through when set and rejects short keys', async () => {
+    const { loadConfig } = await import('../src/config');
+    const k = 'k'.repeat(40);
+    expect(loadConfig({ ...base, VAULT_ENCRYPTION_KEY: k }).vaultKey).toBe(k);
+    expect(() => loadConfig({ ...base, VAULT_ENCRYPTION_KEY: 'short' })).toThrow(/at least 32/);
+  });
+});
