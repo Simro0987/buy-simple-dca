@@ -1,36 +1,36 @@
 {
  "source": "Yahoo Finance chart (^TNX US10Y, DX-Y.NYB DXY, ^VIX, ^GSPC), daily close",
- "generatedAt": "2026-12-19T00:55:05.482Z",
+ "generatedAt": "2026-12-22T02:53:28.936Z",
  "us10y": {
-  "value": 4.979,
-  "value1mAgo": 5.066,
-  "change1m": -0.087,
-  "change1mPct": -1.717,
-  "sma50": 5.004,
-  "asOf": "2026-12-18"
+  "value": 5.01,
+  "value1mAgo": 5.052,
+  "change1m": -0.042,
+  "change1mPct": -0.831,
+  "sma50": 5,
+  "asOf": "2026-12-21"
  },
  "dxy": {
-  "value": 106.441,
-  "value1mAgo": 103.86,
-  "change1m": 2.581,
-  "change1mPct": 2.485,
-  "sma50": 103.386,
-  "asOf": "2026-12-18"
+  "value": 106.262,
+  "value1mAgo": 103.81,
+  "change1m": 2.452,
+  "change1mPct": 2.362,
+  "sma50": 103.535,
+  "asOf": "2026-12-22"
  },
  "vix": {
-  "value": 17.39,
-  "value1mAgo": 28.44,
-  "change1m": -11.05,
-  "change1mPct": -38.854,
-  "sma50": 21.343,
-  "asOf": "2026-12-18"
+  "value": 17,
+  "value1mAgo": 35.89,
+  "change1m": -18.89,
+  "change1mPct": -52.633,
+  "sma50": 21.379,
+  "asOf": "2026-12-21"
  },
  "spx": {
-  "value": 7301.33,
-  "value1mAgo": 7323.63,
-  "change1m": -22.3,
-  "change1mPct": -0.304,
-  "sma50": 7439.023,
-  "asOf": "2026-12-18"
+  "value": 7349.16,
+  "value1mAgo": 7175.83,
+  "change1m": 173.33,
+  "change1mPct": 2.415,
+  "sma50": 7429.775,
+  "asOf": "2026-12-21"
  }
 }
