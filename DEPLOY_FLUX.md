@@ -5,7 +5,7 @@ Celá aplikácia beží na Fluxe ako **jedna appka so 4 komponentmi** (`deploy/f
 | # | Komponent | Image | Verejný port | Úloha |
 |---|---|---|---|---|
 | 0 | `db` | `ghcr.io/simro0987/buy-simple-dca-db` | – | vlastný Postgres 16 + nočná šifrovaná záloha na Storj (Časť C) |
-| 1 | `api` | `ghcr.io/simro0987/buy-simple-dca-api` | – | náhrada Supabase: prihlásenie peňaženkou (SIWE), dáta (PostgREST + RLS), 32 edge funkcií, cron |
+| 1 | `api` | `ghcr.io/simro0987/buy-simple-dca-api` | – | náhrada Supabase: prihlásenie e-mailom a heslom, dáta (PostgREST + RLS), 32 edge funkcií, cron |
 | 2 | `web` | `ghcr.io/simro0987/buy-simple-dca` | 37080 → 8080 | nginx so statickou appkou, proxy `/sb/` → api a `/agent-api/status` → runner |
 | 3 | `runner` | `ghcr.io/simro0987/buy-simple-dca-agent-runner` | – | AI agenti, len swap cez `AgentSwapModule` (Časť B) |
 
@@ -84,6 +84,11 @@ curl -I http://localhost:8080/manifest.json # Access-Control-Allow-Origin: *
 Nový commit do `main` → nový image `:sha-…` → vo Flux **Update App** zmeň `repotag` na nový tag
 (alebo pri `:latest` použi „Redeploy / Soft redeploy“ v správe appky).
 
+Prihlásenie e-mailom (existujúca appka): v komponente `web` nastav `VITE_AUTH_MODE=email` (namiesto `siwe`)
+a nasaď nové image `buy-simple-dca-api` aj `buy-simple-dca`. Komponent `api` pri štarte aplikuje migráciu
+`0005_email_password.sql`. Staré Supabase účty sa heslom neobnovia – treba sa znova zaregistrovať.
+Wallet účty vytvorené cez SIWE ostanú v databáze; UI ich pri `email` režime neponúka.
+
 ## Premenné prostredia web komponentu (všetky sú VEREJNÉ – nikdy sem nedávaj tajomstvá)
 
 | Premenná | Popis |
@@ -95,7 +100,7 @@ Nový commit do `main` → nový image `:sha-…` → vo Flux **Update App** zme
 | `VITE_AGENT_STATUS_URL` | voliteľné – iná URL pre stav runnera (predvolene `./agent-api/status`). |
 | `AGENT_STATUS_UPSTREAM` | (nie pre prehliadač) adresa runner komponentu pre nginx proxy, napr. `http://fluxrunner_buysimpledca:8090`. |
 | `API_UPSTREAM` | (nie pre prehliadač) adresa api komponentu, napr. `http://fluxapi_buysimpledca:8070` → appka ho volá cez `/sb/`. |
-| `VITE_AUTH_MODE` | `siwe` = prihlásenie peňaženkou (vlastné API). Bez neho ostáva pôvodný e-mail/heslo (Supabase). |
+| `VITE_AUTH_MODE` | `email` (alebo prázdne) = formulár e-mail + heslo proti vlastnému API. `siwe` = prihlásenie peňaženkou. Vercel bez tejto premennej ďalej používa Supabase e-mail/heslo. |
 
 Zoznam je v `deploy/nginx/40-runtime-config.sh`; iné premenné sa do prehliadača **nedostanú**.
 
@@ -236,8 +241,8 @@ Viac inštancií runnera naraz nespôsobí dvojité nákupy nad limit – cooldo
 - `db` = Postgres 16 bez verejného portu. Pri prvom štarte vygeneruje náhodné heslo do priečinka
   `secrets` (Flux mount `m:secrets`), ktorý vidí **len** komponent `api` (`c:0:secrets`). Heslo nikde nepíšeš.
 - `api` = jeden Node kontajner, ktorý pre appku vyzerá ako Supabase (`supabase-js` v appke ostal):
-  - `/auth/v1` – **Sign-In with Ethereum**: podpíšeš jednu správu peňaženkou alebo **Safe** (EIP-1271, podpíšu vlastníci
-    podľa thresholdu). Nič sa neodosiela, žiadny gas. Používateľ = adresa peňaženky/Safe. E-mail/heslo už nie je.
+  - `/auth/v1` – **e-mail + heslo** (`signUp` / `signInWithPassword`, heslá len ako scrypt hash, účet je hneď aktívny).
+    Voliteľne ostáva **Sign-In with Ethereum** (peňaženka alebo Safe cez EIP-1271), keď UI beží s `VITE_AUTH_MODE=siwe`.
   - `/rest/v1` – PostgREST; každý vidí **len svoje riadky** (Row Level Security priamo v Postgrese, ako predtým).
   - `/functions/v1` – všetkých 32 pôvodných edge funkcií, bez zmeny kódu.
   - cron (namiesto `pg_cron`): `telegram-poll-callbacks` každú minútu, `telegram-daily-risk-report` o 18:00 UTC.
@@ -309,20 +314,22 @@ Overené lokálne: záloha → šifrovanie → S3 → stiahnutie → rozšifrova
    (ID používateľa zostane, takže všetky riadky ostanú tvoje). Ak niekto s dátami chýba, skript skončí s chybou.
 3. Nahraj `supabase-import.sql` cez File browser komponentu `api` do `/appdata/import/` a reštartuj `api`.
    Import beží raz v jednej transakcii (prepíše dáta appky), súbor sa premenuje na `.done` (pri chybe `.failed` + log).
-4. Prihlás sa peňaženkou z `WALLET_MAP` → uvidíš svoje dáta. Potom môžeš Supabase projekt vypnúť.
+4. Import mapuje staré Supabase účty na peňaženky (`WALLET_MAP`). Nové Flux účty sa registrujú e-mailom a heslom;
+   staré heslá zo Supabase sa neprenášajú.
 
 ### C7. Vercel
 Vercel build bez zmien ďalej používa Supabase (e-mail/heslo). Plná funkcionalita s vlastnou databázou je na Fluxe.
 Ak chceš, aby aj Vercel používal Flux API: vo Verceli `VITE_SUPABASE_URL=https://<flux-app>/sb`,
-`VITE_SUPABASE_PUBLISHABLE_KEY=public-anon`, `VITE_AUTH_MODE=siwe` a v `api` doplň
-`API_ALLOWED_ORIGINS=https://<tvoja-vercel-doména>` a do `SIWE_DOMAINS` aj Vercel doménu.
+`VITE_SUPABASE_PUBLISHABLE_KEY=public-anon`, `VITE_AUTH_MODE=email` a v `api` doplň
+`API_ALLOWED_ORIGINS=https://<tvoja-vercel-doména>`. Pre wallet režim nastav `VITE_AUTH_MODE=siwe` a doplň Vercel doménu do `SIWE_DOMAINS`.
 
 ### C8. Bezpečnosť – zhrnutie
 - `db` a `api` nemajú verejný port; Postgres heslo je náhodné a nikdy nie je v spec ani v logoch.
 - Prístupové tokeny sú podpísané kľúčom, ktorý vznikne v `api` volume (`/appdata/secrets`); refresh tokeny sa rotujú,
   opätovné použitie starého tokenu zruší celú reláciu.
 - Chránené funkcie potrebujú prihláseného používateľa (prísnejšie ako Supabase, kde stačil verejný anon kľúč).
-- Prihlásenie podpisom **nedáva appke žiadny prístup k prostriedkom**; Safe moduly/agent limity platia ako v Časti B.
+- Heslá sa ukladajú len ako scrypt hash; auth endpointy sú rate-limitované.
+- Prihlásenie podpisom (ak je zapnuté) **nedáva appke žiadny prístup k prostriedkom**; Safe moduly/agent limity platia ako v Časti B.
 
 ## Riešenie problémov
 - **„Image not found / pull error“** → image nie je Public alebo tag neexistuje (case-sensitive, všetko malými písmenami).
@@ -332,6 +339,8 @@ Ak chceš, aby aj Vercel používal Flux API: vo Verceli `VITE_SUPABASE_URL=http
 - **Runner: `preflight` hlási problém** → prečítaj text: „module is NOT enabled“ = krok B3; „module.agent != key address“ = zlý kľúč; „agent key is a Safe OWNER“ = použi iný kľúč.
 - **`/agent-api/status` vracia 502** → runner ešte nebeží alebo `AGENT_STATUS_UPSTREAM` nezodpovedá `http://fluxrunner_<name>:8090` (meno appky z `name`).
 - **Prihlásenie peňaženkou: „SIWE domain … not allowed“** → doplň doménu appky do `SIWE_DOMAINS` komponentu `api`.
+- **UI stále ukazuje peňaženku** → vo `web` musí byť `VITE_AUTH_MODE=email` (alebo premenná chýba). Hodnota `siwe` zapína SIWE kartu.
+- **„email/password login is disabled“** → beží starý image `api`; nasaď nový tag a reštartuj `api` (migrácia 0005).
 - **`/sb/healthz` vracia 502** → `api` ešte štartuje alebo `API_UPSTREAM` ≠ `http://fluxapi_<name>:8070`.
 - **`api` log „waiting for database“** → `db` beží? `DB_HOST=fluxdb_<name>`? Je `c:0:secrets` v `containerData` api a `db` je komponent č. 0?
 - **Záloha** → logy `db` (`backup: …`), `backup-status.failed.json`; „not configured“ = chýba `backup.env` alebo hodnota.

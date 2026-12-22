@@ -1,6 +1,6 @@
 /**
  * HTTP gateway exposing a Supabase-compatible surface for the existing supabase-js client:
- *   /auth/v1/*      Sign-In with Ethereum sessions (GoTrue-shaped)
+ *   /auth/v1/*      email/password + Sign-In with Ethereum sessions (GoTrue-shaped)
  *   /rest/v1/*      proxied to the local PostgREST (RLS enforced by Postgres itself)
  *   /functions/v1/* the ported edge functions
  * Mounted by nginx at /sb/ (the optional /sb prefix is stripped here too).
@@ -66,7 +66,9 @@ function bearer(req: IncomingMessage): string | null {
 }
 
 export function createGateway(d: GatewayDeps): http.Server {
-  const authLimiter = new RateLimiter(30, 60_000);
+  const authLimiter = new RateLimiter(60, 60_000);
+  const passwordIpLimiter = new RateLimiter(30, 60_000);
+  const passwordEmailLimiter = new RateLimiter(10, 15 * 60_000);
   const log = d.log ?? (() => {});
 
   const cors = (req: IncomingMessage, res: ServerResponse) => {
@@ -102,9 +104,14 @@ export function createGateway(d: GatewayDeps): http.Server {
   async function handleAuth(req: IncomingMessage, res: ServerResponse, path: string, query: URLSearchParams) {
     const method = req.method ?? 'GET';
     if (path === '/health' || path === '/settings') {
-      return sendJson(res, 200, { name: 'buy-simple-dca-siwe', external: { siwe: true, email: false }, disable_signup: false });
+      return sendJson(res, 200, {
+        name: 'buy-simple-dca-api',
+        external: { siwe: true, email: true },
+        disable_signup: false,
+        mailer_autoconfirm: true,
+      });
     }
-    if (path.startsWith('/siwe/') || path === '/token') {
+    if (path.startsWith('/siwe/') || path === '/token' || path === '/signup') {
       if (!authLimiter.allow(clientIp(req))) return authErr(res, new AuthError(429, 'over_request_rate_limit', 'too many requests'));
     }
     if (path === '/siwe/nonce' && method === 'GET') return sendJson(res, 200, { nonce: await d.auth.createNonce() });
@@ -117,10 +124,27 @@ export function createGateway(d: GatewayDeps): http.Server {
       const grant = query.get('grant_type');
       const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
       if (grant === 'refresh_token') return sendJson(res, 200, await d.auth.refresh(body.refresh_token));
-      throw new AuthError(400, 'unsupported_grant_type', 'Use Sign-In with Ethereum (wallet) - email/password login is disabled');
+      if (grant === 'password') {
+        const ip = clientIp(req);
+        const emailKey = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+        if (!passwordIpLimiter.allow(ip) || (emailKey && !passwordEmailLimiter.allow(emailKey))) {
+          return authErr(res, new AuthError(429, 'over_request_rate_limit', 'too many requests'));
+        }
+        return sendJson(res, 200, await d.auth.signInWithPassword(body.email, body.password));
+      }
+      throw new AuthError(400, 'unsupported_grant_type', 'unsupported grant type');
     }
-    if (path === '/signup' || path === '/otp' || path === '/recover' || path === '/magiclink') {
-      throw new AuthError(400, 'signup_disabled', 'Use Sign-In with Ethereum (wallet) - email signups are disabled');
+    if (path === '/signup' && method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const ip = clientIp(req);
+      const emailKey = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (!passwordIpLimiter.allow(ip) || (emailKey && !passwordEmailLimiter.allow(`signup:${emailKey}`))) {
+        return authErr(res, new AuthError(429, 'over_request_rate_limit', 'too many requests'));
+      }
+      return sendJson(res, 200, await d.auth.signUp(body.email, body.password));
+    }
+    if (path === '/otp' || path === '/recover' || path === '/magiclink') {
+      throw new AuthError(400, 'otp_disabled', 'Email links are not available; use email and password');
     }
     const token = bearer(req);
     if (path === '/user' && method === 'GET') {

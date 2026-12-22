@@ -146,7 +146,7 @@ jobs:
           curl -fsSL -o /tmp/pgrst.tar.xz "https://github.com/PostgREST/postgrest/releases/download/${POSTGREST_VERSION}/postgrest-${POSTGREST_VERSION}-linux-static-x86-64.tar.xz"
           echo "${POSTGREST_SHA256}  /tmp/pgrst.tar.xz" | sha256sum -c -
           tar -xJf /tmp/pgrst.tar.xz -C /tmp postgrest
-      - name: Integration tests (SIWE + PostgREST/RLS + functions on real Postgres)
+      - name: Integration tests (email/password + SIWE + PostgREST/RLS + functions on real Postgres)
         run: |
           env -i PATH="$PATH" HOME="$HOME" DB_HOST=127.0.0.1 DB_PASSWORD=ci-only-password DATA_DIR=/tmp/apidata \
             POSTGREST_BIN=/tmp/postgrest SIWE_DOMAINS=localhost:8070 SCHEDULER_ENABLED=false \

@@ -5,6 +5,7 @@ functions) keeps working unchanged against our own Postgres:
 
 | Path | What |
 |---|---|
+| `/auth/v1/signup`, `/auth/v1/token?grant_type=password` | Email + password. Passwords stored as scrypt hashes. Accounts are active immediately (no mailer). Returns a GoTrue-shaped session so `supabase.auth.signUp` / `signInWithPassword` work. |
 | `/auth/v1/siwe/nonce`, `/auth/v1/siwe/verify` | Sign-In with Ethereum (EIP-4361). EOA signatures are verified locally, smart accounts (Safe) via EIP-1271 `isValidSignature` on the message chain (`RPC_URL_<chainId>` overrides the public RPC). Returns a GoTrue-shaped session. |
 | `/auth/v1/token?grant_type=refresh_token`, `/auth/v1/user`, `/auth/v1/logout` | session refresh (rotation + reuse detection), current user, logout |
 | `/rest/v1/*` | proxied to a bundled PostgREST on 127.0.0.1; RLS policies from the original migrations use `auth.uid()` from the JWT |
