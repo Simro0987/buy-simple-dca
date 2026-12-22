@@ -257,6 +257,7 @@ Ak už appka beží s 2 komponentmi: **Update App** a vlož celú novú spec (4 
 ### C3. Tajomstvá pre `api` (voliteľné – bez nich dané funkcie len nefungujú)
 Vzor: `api/secrets.env.example`. Vyplň a nahraj cez Flux → My Apps → appka → komponent `api` → **Volume / File browser**
 ako `/appdata/secrets.env`, potom **Restart** komponentu `api`.
+- `VAULT_ENCRYPTION_KEY` – **povinné skôr, než v appke uložíš akékoľvek tajomstvo**: stabilný náhodný kľúč (min. 32 znakov, napr. `openssl rand -hex 32`), ktorým sa šifrujú uložené tajomstvá (AES-GCM). Neuvádzaj ho v spec (je verejná) a nikdy ho nemeň ani nestrať – inak sa uložené tajomstvá nedajú dešifrovať. Bez neho `api` pri štarte zaloguje varovanie.
 - `TELEGRAM_BOT_TOKEN` – od @BotFather (Telegram upozornenia a tlačidlá).
 - `AI_BASE_URL` + `AI_API_KEY` (+ voliteľne `AI_MODEL`) – ľubovoľné OpenAI-kompatibilné API (OpenRouter, OpenAI, Groq…).
   Nahrádza `LOVABLE_API_KEY`. OpenRouter rozumie pôvodným názvom modelov (`google/gemini-2.5-flash`).
