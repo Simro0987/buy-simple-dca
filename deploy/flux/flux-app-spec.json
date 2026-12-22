@@ -1,7 +1,7 @@
 {
   "version": 8,
   "name": "buysimpledca",
-  "description": "Non-custodial DCA terminal: own Postgres + API (SIWE), web, swap-only agent runner (testnet, dry-run)",
+  "description": "Non-custodial DCA terminal: own Postgres + API (email/password), web, swap-only agent runner (testnet, dry-run)",
   "owner": "REPLACE_WITH_YOUR_ZELID",
   "instances": 1,
   "compose": [
@@ -31,7 +31,7 @@
     },
     {
       "name": "api",
-      "description": "API replacing Supabase: SIWE wallet login, PostgREST (RLS), edge functions, cron. Not public.",
+      "description": "API replacing Supabase: email/password login, PostgREST (RLS), edge functions, cron. Not public.",
       "repotag": "ghcr.io/simro0987/buy-simple-dca-api:latest",
       "ports": [],
       "containerPorts": [],
@@ -70,7 +70,7 @@
         "API_UPSTREAM=http://fluxapi_buysimpledca:8070",
         "VITE_SUPABASE_URL=/sb",
         "VITE_SUPABASE_PUBLISHABLE_KEY=public-anon",
-        "VITE_AUTH_MODE=siwe"
+        "VITE_AUTH_MODE=email"
       ],
       "commands": [],
       "containerData": "/appdata",

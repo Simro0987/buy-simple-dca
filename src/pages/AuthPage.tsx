@@ -47,7 +47,7 @@ export default function AuthPage() {
         }
         toast.success('Prihlásenie úspešné.');
       } else {
-        const { error } = await supabase.auth.signUp({
+        const { data, error } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
         });
@@ -55,11 +55,15 @@ export default function AuthPage() {
           toast.error(error.message || 'Registrácia zlyhala.');
           return;
         }
-        toast.success('Účet bol vytvorený. Skontroluj e-mail alebo sa prihlás.');
+        if (data.session) {
+          toast.success('Účet bol vytvorený.');
+          return;
+        }
+        toast.success('Účet bol vytvorený. Prihlás sa.');
         setMode('signin');
       }
     } catch {
-      toast.error('Nepodarilo sa spojiť so Supabase Auth.');
+      toast.error('Nepodarilo sa spojiť s prihlásením.');
     } finally {
       setBusy(false);
     }
@@ -78,7 +82,7 @@ export default function AuthPage() {
               BTC Cycle Advisor
             </h1>
             <p className="text-xs text-zinc-400">
-              Súkromný prístup · {siwe ? 'SIWE Peňaženka' : 'Supabase Auth (RLS)'}
+              Súkromný prístup · {siwe ? 'SIWE Peňaženka' : 'E-mail a heslo'}
             </p>
           </div>
           <div className="flex items-center justify-center gap-1.5 pt-1">

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # ============================================================================
 # buy-simple-dca API (Flux component "api") - replaces Supabase:
-#   SIWE wallet auth (EOA + Safe EIP-1271) -> JWT sessions, PostgREST (RLS in Postgres),
+#   email/password + optional SIWE (EOA + Safe EIP-1271) -> JWT sessions, PostgREST (RLS in Postgres),
 #   the 32 original edge functions (Deno shim) and the former pg_cron jobs.
 # Build from the REPO ROOT:  docker buildx build --platform linux/amd64 -f api/Dockerfile .
 # Secrets come only from runtime files/env of THIS container; nothing is baked in.
@@ -26,7 +26,7 @@ RUN apk add --no-cache curl xz \
 
 FROM node:22-alpine AS runtime
 LABEL org.opencontainers.image.source="https://github.com/Simro0987/buy-simple-dca" \
-      org.opencontainers.image.description="buy-simple-dca API: SIWE auth + PostgREST + edge functions on own Postgres"
+      org.opencontainers.image.description="buy-simple-dca API: email/password auth + PostgREST + edge functions on own Postgres"
 RUN apk add --no-cache su-exec tini
 WORKDIR /app
 COPY --from=postgrest /usr/local/bin/postgrest /usr/local/bin/postgrest

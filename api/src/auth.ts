@@ -1,14 +1,15 @@
 /**
- * Sign-In with Ethereum (EIP-4361) replacing Supabase Auth.
- * - EOA wallets: signature recovered locally.
- * - Smart accounts / Safe{Wallet}: EIP-1271 `isValidSignature(bytes32,bytes)` on the account's chain.
+ * Auth replacing Supabase Auth:
+ * - Email + password (scrypt hashes) for GoTrue-compatible signUp / signInWithPassword.
+ * - Sign-In with Ethereum (EIP-4361): EOA signatures recovered locally; Safe{Wallet} via EIP-1271.
  * Sessions are GoTrue-shaped ({ access_token, refresh_token, user, ... }) so the existing
- * supabase-js client in the web app keeps working via `supabase.auth.setSession()`.
+ * supabase-js client in the web app keeps working.
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { getAddress, hashMessage, isAddress, recoverMessageAddress, type Address, type Hex } from 'viem';
 import { generateSiweNonce, parseSiweMessage } from 'viem/siwe';
 import { signJwt, verifyJwt, type Claims } from './jwt';
+import { assertPassword, dummyPasswordHash, hashPassword, normalizeEmail, verifyPassword } from './password';
 
 export interface Queryable {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[]; rowCount: number | null }>;
@@ -34,26 +35,40 @@ export class AuthError extends Error {
 
 interface UserRow {
   id: string;
-  wallet_address: string;
+  wallet_address: string | null;
+  email: string | null;
   created_at: Date | string;
   last_sign_in_at: Date | string | null;
   raw_user_meta_data: Record<string, unknown> | null;
+  password_hash?: string | null;
 }
 
+const USER_COLS = 'id, wallet_address, email, created_at, last_sign_in_at, raw_user_meta_data';
 const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const NONCE_TTL_SEC = 1800; // Safe multisig owners may need a while to co-sign
 const MAX_MESSAGE_AGE_SEC = 1800;
 
+function isUniqueViolation(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && (e as { code?: string }).code === '23505';
+}
+
 export function toGoTrueUser(u: UserRow, chainId?: number) {
+  const siwe = Boolean(u.wallet_address);
+  const provider = siwe ? 'siwe' : 'email';
   return {
     id: u.id,
     aud: 'authenticated',
     role: 'authenticated',
-    email: '',
+    email: u.email ?? '',
     phone: '',
-    app_metadata: { provider: 'siwe', providers: ['siwe'] },
-    user_metadata: { ...(u.raw_user_meta_data ?? {}), wallet_address: getAddress(u.wallet_address), ...(chainId ? { chain_id: chainId } : {}) },
+    email_confirmed_at: u.email ? iso(u.created_at) : null,
+    app_metadata: { provider, providers: [provider] },
+    user_metadata: {
+      ...(u.raw_user_meta_data ?? {}),
+      ...(u.wallet_address ? { wallet_address: getAddress(u.wallet_address) } : {}),
+      ...(chainId ? { chain_id: chainId } : {}),
+    },
     identities: [],
     created_at: iso(u.created_at),
     updated_at: iso(u.last_sign_in_at ?? u.created_at),
@@ -122,10 +137,57 @@ export class SiweAuth {
     const { rows } = await this.d.db.query<UserRow>(
       `INSERT INTO auth.users (wallet_address, last_sign_in_at) VALUES ($1, now())
        ON CONFLICT (wallet_address) DO UPDATE SET last_sign_in_at = now()
-       RETURNING id, wallet_address, created_at, last_sign_in_at, raw_user_meta_data`,
+       RETURNING ${USER_COLS}`,
       [address.toLowerCase()],
     );
     return this.issueSession(rows[0], randomUUID(), m.chainId);
+  }
+
+  /** Creates an email account (active immediately; no confirmation mail) and returns a session. */
+  async signUp(emailRaw: unknown, passwordRaw: unknown) {
+    let email: string;
+    let password: string;
+    try {
+      email = normalizeEmail(emailRaw);
+      password = assertPassword(passwordRaw);
+    } catch {
+      throw new AuthError(400, 'validation_failed', 'Valid email and password (6-128 characters) are required');
+    }
+    const password_hash = await hashPassword(password);
+    try {
+      const { rows } = await this.d.db.query<UserRow>(
+        `INSERT INTO auth.users (email, password_hash, last_sign_in_at)
+         VALUES ($1, $2, now())
+         RETURNING ${USER_COLS}`,
+        [email, password_hash],
+      );
+      return this.issueSession(rows[0], randomUUID());
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new AuthError(422, 'user_already_exists', 'User already registered');
+      throw e;
+    }
+  }
+
+  /** GoTrue password grant: email + password -> session. Unknown users still run a dummy verify. */
+  async signInWithPassword(emailRaw: unknown, passwordRaw: unknown) {
+    let email: string;
+    let password: string;
+    try {
+      email = normalizeEmail(emailRaw);
+      password = assertPassword(passwordRaw);
+    } catch {
+      throw new AuthError(400, 'invalid_credentials', 'Invalid login credentials');
+    }
+    const { rows } = await this.d.db.query<UserRow>(
+      `SELECT ${USER_COLS}, password_hash FROM auth.users WHERE lower(email) = $1 AND password_hash IS NOT NULL`,
+      [email],
+    );
+    const user = rows[0];
+    const encoded = user?.password_hash || (await dummyPasswordHash());
+    const ok = await verifyPassword(password, encoded);
+    if (!user || !ok) throw new AuthError(400, 'invalid_credentials', 'Invalid login credentials');
+    await this.d.db.query(`UPDATE auth.users SET last_sign_in_at = now() WHERE id = $1`, [user.id]);
+    return this.issueSession({ ...user, last_sign_in_at: new Date() }, randomUUID());
   }
 
   async checkSignature(chainId: number, address: Address, message: string, signature: Hex): Promise<boolean> {
@@ -155,9 +217,10 @@ export class SiweAuth {
       iat: now,
       exp,
       session_id: sessionId,
-      wallet_address: getAddress(user.wallet_address),
+      ...(user.wallet_address ? { wallet_address: getAddress(user.wallet_address) } : {}),
+      ...(user.email ? { email: user.email } : {}),
       aal: 'aal1',
-      amr: [{ method: 'siwe', timestamp: now }],
+      amr: [{ method: user.wallet_address ? 'siwe' : 'password', timestamp: now }],
       is_anonymous: false,
     };
     const access_token = signJwt(claims, this.d.jwtSecret);
@@ -214,7 +277,7 @@ export class SiweAuth {
 
   async userById(id: string): Promise<UserRow | null> {
     const { rows } = await this.d.db.query<UserRow>(
-      `SELECT id, wallet_address, created_at, last_sign_in_at, raw_user_meta_data FROM auth.users WHERE id = $1`,
+      `SELECT ${USER_COLS} FROM auth.users WHERE id = $1`,
       [id],
     );
     return rows[0] ?? null;

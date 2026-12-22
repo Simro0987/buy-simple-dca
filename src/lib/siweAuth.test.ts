@@ -17,6 +17,8 @@ afterEach(() => {
 describe('siweAuth', () => {
   it('auth mode comes from runtime config', () => {
     expect(isSiweAuthMode()).toBe(false);
+    window.__APP_CONFIG__ = { VITE_AUTH_MODE: 'email' };
+    expect(isSiweAuthMode()).toBe(false);
     window.__APP_CONFIG__ = { VITE_AUTH_MODE: 'siwe' };
     expect(isSiweAuthMode()).toBe(true);
   });

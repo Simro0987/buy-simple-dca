@@ -53,7 +53,7 @@ NGINX
 fi
 
 # ---------------------------------------------------------------------------
-# Optional proxy to the own API (Flux component "api": SIWE auth + PostgREST + edge functions).
+# Optional proxy to the own API (Flux component "api": email/password auth + PostgREST + edge functions).
 # API_UPSTREAM=http://fluxapi_<appname>:8070  -> browser uses VITE_SUPABASE_URL=/sb (same origin).
 API_PROXY=/tmp/runtime/nginx-api.conf
 rm -f "$API_PROXY"

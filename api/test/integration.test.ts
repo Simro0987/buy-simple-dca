@@ -48,9 +48,51 @@ d('API end-to-end (SIWE + PostgREST/RLS + functions)', () => {
     expect((await siweLogin(undefined, { issuedAt: new Date(Date.now() - 3600_000) })).res.status).toBe(401);
   });
 
-  it('password/email login is disabled', async () => {
-    const r = await client().auth.signInWithPassword({ email: 'a@b.c', password: 'xxxxxxxx' });
-    expect(r.error).toBeTruthy();
+  it('signs up and signs in with email/password via supabase-js; hashes stay off the wire', async () => {
+    const email = `user-${Date.now()}@example.com`;
+    const password = 'secret1';
+    const c = client();
+    const signed = await c.auth.signUp({ email, password });
+    expect(signed.error).toBeNull();
+    expect(signed.data.session?.access_token).toBeTruthy();
+    expect(signed.data.user?.email).toBe(email);
+    expect(JSON.stringify(signed.data)).not.toContain(password);
+
+    await c.auth.signOut();
+    const bad = await client().auth.signInWithPassword({ email, password: 'wrong-password' });
+    expect(bad.error).toBeTruthy();
+    const signedIn = client();
+    const ok = await signedIn.auth.signInWithPassword({ email, password });
+    expect(ok.error).toBeNull();
+    expect(ok.data.user?.id).toBe(signed.data.user?.id);
+    const got = await signedIn.auth.getUser();
+    expect(got.data.user?.email).toBe(email);
+
+    const refreshed = await signedIn.auth.refreshSession();
+    expect(refreshed.error).toBeNull();
+    expect(refreshed.data.session?.access_token).toBeTruthy();
+
+    const dup = await client().auth.signUp({ email, password });
+    expect(dup.error).toBeTruthy();
+  });
+
+  it('email users are isolated by RLS the same way as wallet users', async () => {
+    const mk = async (tag: string) => {
+      const c = client();
+      const email = `${tag}-${Date.now()}@example.com`;
+      const r = await c.auth.signUp({ email, password: 'secret1' });
+      expect(r.error).toBeNull();
+      return { c, id: r.data.user!.id };
+    };
+    const a = await mk('iso-a');
+    const b = await mk('iso-b');
+    const ins = await a.c.from('capital_entries').insert({ amount: 50, user_id: a.id, note: 'email-it' }).select('id').single();
+    expect(ins.error).toBeNull();
+    const theirs = await b.c.from('capital_entries').select('*').eq('id', ins.data!.id);
+    expect(theirs.data).toEqual([]);
+    const forged = await b.c.from('capital_entries').insert({ amount: 1, user_id: a.id });
+    expect(forged.error).toBeTruthy();
+    await a.c.from('capital_entries').delete().eq('id', ins.data!.id);
   });
 
   it('supabase-js works unchanged: setSession, getUser, RLS isolates users, anon is denied', async () => {

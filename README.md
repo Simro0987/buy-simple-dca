@@ -58,6 +58,6 @@ Pre nasadenie na decentralizovanú sieť **Akash Network** použite manifest `de
 
 ## Vlastná databáza + API (namiesto Supabase)
 
-`db/` (Postgres 16 + nočná age-šifrovaná záloha na Storj/S3) a `api/` (prihlásenie peňaženkou/Safe cez SIWE,
-PostgREST s RLS, 32 pôvodných edge funkcií, cron) bežia ako ďalšie komponenty tej istej Flux appky.
+`db/` (Postgres 16 + nočná age-šifrovaná záloha na Storj/S3) a `api/` (prihlásenie e-mailom a heslom,
+voliteľne SIWE peňaženkou/Safe, PostgREST s RLS, 32 pôvodných edge funkcií, cron) bežia ako ďalšie komponenty tej istej Flux appky.
 Návod, zálohy, obnova a presun dát zo Supabase: `DEPLOY_FLUX.md` → Časť C. Vývoj: `api/README.md`.
