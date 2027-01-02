@@ -1,6 +1,6 @@
 {
  "source": "Yahoo Finance chart (^TNX US10Y, DX-Y.NYB DXY, ^VIX, ^GSPC), daily close",
- "generatedAt": "2027-01-01T02:11:50.374Z",
+ "generatedAt": "2027-01-02T02:14:57.627Z",
  "us10y": {
   "value": 5.2,
   "value1mAgo": 5.054,
@@ -10,10 +10,10 @@
   "asOf": "2026-12-31"
  },
  "dxy": {
-  "value": 107.447,
+  "value": 107.44,
   "value1mAgo": 104.72,
-  "change1m": 2.727,
-  "change1mPct": 2.604,
+  "change1m": 2.72,
+  "change1mPct": 2.597,
   "sma50": 104.088,
   "asOf": "2026-12-31"
  },
